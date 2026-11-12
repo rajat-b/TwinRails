@@ -3,6 +3,7 @@ Universal data models for tracking AI usage limits across multiple providers
 (Claude and Google Antigravity / Gemini).
 """
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Union
@@ -134,6 +135,17 @@ class UsageWindow:
             # Three letters fit beside the provider mark in its 42px slot.
             model_name = self.label.rsplit(" · ", 1)[-1]
             letters = "".join(c for c in model_name if c.isascii() and c.isalnum())
+            return letters[:3].upper() or "MOD"
+        if (
+            self.provider_id == "antigravity"
+            and self.key not in ("gemini_5h", "gemini_weekly", "3p_5h", "3p_weekly")
+        ):
+            # Model-specific Antigravity quotas (e.g. "Gemini 4 Argon · Weekly")
+            # use the model codename ("ARG") so two weekly Gemini rows don't both say "7D".
+            model_part = self.label.split(" · ", 1)[0]
+            codename = re.sub(r"^gemini[\s\d.]*", "", model_part, flags=re.IGNORECASE).strip()
+            source = codename or model_part
+            letters = "".join(c for c in source if c.isascii() and c.isalnum())
             return letters[:3].upper() or "MOD"
         if self.window_hours <= 0:
             return ""

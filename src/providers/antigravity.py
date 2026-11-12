@@ -235,6 +235,53 @@ class AntigravityProvider(BaseProvider):
             last_updated=now
         )
 
+    @staticmethod
+    def _classify_bucket(group_name: str, raw_id: str, display_name: str, is_5h: bool) -> Tuple[str, str]:
+        """Map an Antigravity quota bucket to a stable (key, label) pair.
+
+        Standard groups ("Gemini Models" and "Claude and GPT models") keep their
+        established keys; model-specific groups such as "Gemini 4 Argon" derive
+        their key and label dynamically from the group/bucket displayName so
+        they do not collide with the general Gemini buckets.
+        """
+        g_clean = (group_name or "").strip()
+        g_lower = g_clean.lower()
+        d_clean = (display_name or "").strip()
+
+        if "claude" in g_lower or "gpt" in g_lower or "3p" in g_lower or raw_id.startswith("3p"):
+            key = "3p_5h" if is_5h else "3p_weekly"
+            label = "Claude & GPT · 5-Hour" if is_5h else "Claude & GPT · Weekly"
+            return key, label
+
+        model_title = ""
+        if g_clean and g_lower not in ("gemini", "gemini models", "models"):
+            model_title = g_clean
+        else:
+            stripped_display = re.sub(
+                r"(?i)\b(?:five[\s-]*hour|5[\s-]*hour|5h|weekly|limit|remaining)\b",
+                "",
+                d_clean,
+            )
+            stripped_display = re.sub(r"\s+", " ", stripped_display).strip(" -·")
+            if stripped_display and stripped_display.lower() not in ("gemini", "gemini models", "models"):
+                model_title = stripped_display
+            elif raw_id and raw_id not in ("gemini-5h", "gemini-weekly", "gemini_5h", "gemini_weekly", "5h", "weekly"):
+                stripped_id = re.sub(r"(?i)[-_]*(?:5h|weekly|limit|remaining)\b", "", raw_id).strip("-_")
+                if stripped_id and stripped_id.lower() not in ("gemini", "gemini_models", "gemini-models"):
+                    model_title = stripped_id.replace("-", " ").replace("_", " ").title()
+
+        if model_title:
+            slug = re.sub(r"[^a-z0-9]+", "_", model_title.lower()).strip("_")
+            if not slug.startswith("gemini"):
+                slug = f"gemini_{slug}"
+            period_key = "5h" if is_5h else "weekly"
+            period_label = "5-Hour" if is_5h else "Weekly"
+            return f"{slug}_{period_key}", f"{model_title} · {period_label}"
+
+        key = "gemini_5h" if is_5h else "gemini_weekly"
+        label = "Gemini · 5-Hour" if is_5h else "Gemini · Weekly"
+        return key, label
+
     def _parse_response(self, data: dict) -> List[UsageWindow]:
         windows: List[UsageWindow] = []
         groups = data.get("response", {}).get("groups", [])
@@ -250,15 +297,14 @@ class AntigravityProvider(BaseProvider):
                 rem_frac = float(bucket.get("remainingFraction", 1.0))
                 rem_frac = max(0.0, min(1.0, rem_frac))
 
-                is_5h = ("5h" in window_type or "5h" in raw_id or "five" in display_name.lower())
-                is_gemini = "gemini" in group_name.lower() or "gemini" in raw_id
-
-                if is_gemini:
-                    key = "gemini_5h" if is_5h else "gemini_weekly"
-                    label = "Gemini · 5-Hour" if is_5h else "Gemini · Weekly"
-                else:
-                    key = "3p_5h" if is_5h else "3p_weekly"
-                    label = "Claude & GPT · 5-Hour" if is_5h else "Claude & GPT · Weekly"
+                is_5h = (
+                    "5h" in window_type
+                    or "5h" in raw_id
+                    or "five" in display_name.lower()
+                    or "5-hour" in display_name.lower()
+                    or "5 hour" in display_name.lower()
+                )
+                key, label = self._classify_bucket(group_name, raw_id, display_name, is_5h)
 
                 window_hours = 5 if is_5h else 168
                 utilization = round((1.0 - rem_frac) * 100.0, 1)
@@ -284,7 +330,7 @@ class AntigravityProvider(BaseProvider):
                 windows.append(w)
 
         order = {"gemini_5h": 0, "gemini_weekly": 1, "3p_5h": 2, "3p_weekly": 3}
-        windows.sort(key=lambda w: order.get(w.key, 99))
+        windows.sort(key=lambda w: (order.get(w.key, 99), 0 if w.window_hours == 5 else 1, w.key))
         return windows
 
     def _generate_demo_state(self) -> ProviderUsageState:
@@ -309,12 +355,22 @@ class AntigravityProvider(BaseProvider):
             resets_at=now + timedelta(days=6, hours=23),
             window_hours=168
         )
+        w3 = UsageWindow(
+            key="gemini_4_argon_weekly",
+            label="Gemini 4 Argon · Weekly",
+            provider_id=self.provider_id,
+            icon_symbol=self.icon_symbol,
+            brand_color=self.brand_color,
+            utilization=3.0,
+            resets_at=now + timedelta(days=6, hours=23),
+            window_hours=168
+        )
         return ProviderUsageState(
             provider_id=self.provider_id,
             provider_name=self.name,
             icon_symbol=self.icon_symbol,
             brand_color=self.brand_color,
-            windows=[w1, w2],
+            windows=[w1, w2, w3],
             is_connected=True,
             is_demo=True,
             status_message="Demo Mode",

@@ -37,6 +37,7 @@ _DEFAULT_CHOICES = [
     ("chatgpt_five_hour", "֍ ChatGPT · 5-Hour Limit (5h)"),
     ("claude_seven_day", "✱ Claude · Weekly · All Models (7d)"),
     ("gemini_weekly", "✦ Gemini · Weekly Limit (7d)"),
+    ("gemini_4_argon_weekly", "✦ Gemini 4 Argon · Weekly Limit (7d)"),
     ("chatgpt_weekly", "֍ ChatGPT · Weekly Limit (7d)"),
     ("3p_5h", "✦ Claude & GPT · 5-Hour (Antigravity)"),
     ("usage_credits", "✱ Claude · Usage Credits ($)")
@@ -58,7 +59,8 @@ def _metric_choices(current_state, saved_keys) -> list[tuple[str, str]]:
                 choices.append((metric.key, f"֍ ChatGPT · {metric.label}"))
                 seen.add(metric.key)
             elif metric.provider_id == "antigravity":
-                choices.append((metric.key, f"✦ Gemini · {metric.label}"))
+                prefix = "✦ " if metric.label.lower().startswith(("gemini", "claude")) else "✦ Gemini · "
+                choices.append((metric.key, f"{prefix}{metric.label}"))
                 seen.add(metric.key)
 
     for key in saved_keys:
@@ -76,6 +78,9 @@ def _metric_choices(current_state, saved_keys) -> list[tuple[str, str]]:
         elif key.startswith("chatgpt_"):
             name = key[len("chatgpt_"):].replace("_", " ").title()
             label = f"֍ ChatGPT · {name} (unavailable now)"
+        elif key.startswith("gemini_"):
+            name = key.replace("_5h", " · 5-Hour").replace("_weekly", " · Weekly").replace("_", " ").title()
+            label = f"✦ {name} (unavailable now)"
         else:
             label = f"Saved metric · {key} (unavailable now)"
         choices.append((key, label))
