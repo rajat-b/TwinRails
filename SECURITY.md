@@ -24,8 +24,10 @@ exactly what it touches. See also [Risks and limits](README.md#risks-and-limits)
 - **Claude.ai `sessionKey` cookie**, only if you paste one in Settings.
   Encrypted with Windows DPAPI (`CryptProtectData`) before it is saved, so
   only your Windows account on that PC can decrypt it.
-- **Antigravity's local CSRF token.** Read from the running Antigravity
-  language server's command line and only sent back to that server.
+- **Antigravity's local CSRF token.** Read from Antigravity's local daemon
+  discovery files (`%USERPROFILE%\.gemini\antigravity\daemon\` /
+  `antigravity-ide\daemon\`) or, for older versions, from the running language
+  server's command line, and only sent back to that local server on `127.0.0.1`.
 
 **Network**
 

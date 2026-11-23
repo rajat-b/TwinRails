@@ -28,74 +28,41 @@ class AntigravityProvider(BaseProvider):
     def __init__(self):
         self.cached_port: Optional[int] = None
         self.cached_csrf: Optional[str] = None
+        self.cached_scheme: str = "https"
         self.last_port: Optional[int] = None
 
     def _get_appdata_log_path(self) -> Path:
         appdata = os.environ.get("APPDATA", "")
         return Path(appdata) / "Antigravity" / "logs" / "main.log"
 
-    def _extract_csrf_from_process(self) -> Tuple[Optional[str], List[int]]:
-        """Inspect running language_server process to extract the active --csrf_token
-        and any listening TCP ports.
-        """
-        csrf = None
-        candidate_ports: List[int] = []
+    def _get_daemon_dirs(self, extra_app_data_dirs: Optional[List[str]] = None) -> List[Path]:
+        """Return candidate Antigravity daemon discovery directories in priority order."""
+        gemini_dir = Path.home() / ".gemini"
+        candidates: List[Path] = [
+            gemini_dir / "antigravity" / "daemon",
+            gemini_dir / "antigravity-ide" / "daemon",
+            gemini_dir / "antigravity-cli" / "daemon",
+        ]
+        for entry in (extra_app_data_dirs or []):
+            cleaned = (entry or "").strip()
+            if not cleaned:
+                continue
+            p = Path(cleaned)
+            candidates.append((p / "daemon") if p.is_absolute() else (gemini_dir / p / "daemon"))
 
-        try:
-            import psutil
-            for proc in psutil.process_iter(['name', 'cmdline']):
-                try:
-                    name = (proc.info.get('name') or '').lower()
-                    if 'language_server' in name:
-                        cmdline = proc.info.get('cmdline') or []
-                        for i, arg in enumerate(cmdline):
-                            if arg == '--csrf_token' and i + 1 < len(cmdline):
-                                csrf = cmdline[i + 1]
-                                break
-                            elif arg.startswith('--csrf_token='):
-                                csrf = arg.split('=', 1)[1]
-                                break
+        deduped: List[Path] = []
+        seen = set()
+        for path in candidates:
+            norm = os.path.normcase(os.path.normpath(str(path)))
+            if norm not in seen:
+                seen.add(norm)
+                deduped.append(path)
+        return deduped
 
-                        try:
-                            for conn in proc.net_connections(kind='tcp'):
-                                if conn.status == psutil.CONN_LISTEN and conn.laddr:
-                                    candidate_ports.append(conn.laddr.port)
-                        except Exception:
-                            pass
-
-                        if csrf:
-                            break
-                except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-                    continue
-        except ImportError:
-            pass
-
-        # Windows fallback: query via CIM if psutil didn't find csrf
-        if not csrf and os.name == 'nt':
-            try:
-                import subprocess
-                out = subprocess.check_output(
-                    [
-                        "powershell", "-NoProfile", "-NonInteractive", "-Command",
-                        "Get-CimInstance Win32_Process -Filter \"Name LIKE '%language_server%'\" | Select-Object -ExpandProperty CommandLine"
-                    ],
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    text=True,
-                    timeout=2.0
-                )
-                match = re.search(r"--csrf_token(?:\s+|=)([a-f0-9\-]+)", out)
-                if match:
-                    csrf = match.group(1)
-            except Exception:
-                pass
-
-        return csrf, candidate_ports
-
-    def discover_all_credentials(self) -> Tuple[List[int], Optional[str]]:
-        """Discover candidate ports and active CSRF token across process cmdline and logs."""
-        csrf, candidate_ports = self._extract_csrf_from_process()
-
+    def _read_main_log(self) -> Tuple[Optional[int], Optional[str]]:
+        """Read the tail of main.log for the active local URL port and any legacy CSRF token."""
         log_port = None
+        log_csrf = None
         log_path = self._get_appdata_log_path()
         if log_path.exists():
             try:
@@ -111,28 +78,300 @@ class AntigravityProvider(BaseProvider):
                 if ports:
                     log_port = int(ports[-1])
 
-                if not csrf:
-                    tokens = re.findall(r"--csrf_token\s+([a-f0-9\-]+)", content)
-                    if tokens:
-                        csrf = tokens[-1]
+                tokens = re.findall(r"--csrf_token(?:\s+|=)([a-f0-9\-]+)", content)
+                if tokens:
+                    log_csrf = tokens[-1]
             except Exception as e:
                 print(f"[AntigravityProvider] Log inspection error: {e}")
+        return log_port, log_csrf
 
-        ordered_ports: List[int] = []
-        if log_port:
-            ordered_ports.append(log_port)
-        for cp in candidate_ports:
-            if cp not in ordered_ports:
-                ordered_ports.append(cp)
+    def _extract_csrf_via_cim(self) -> Optional[str]:
+        """Windows fallback to read legacy --csrf_token from language_server command lines via CIM."""
+        if os.name != "nt":
+            return None
+        try:
+            import subprocess
+            out = subprocess.check_output(
+                [
+                    "powershell", "-NoProfile", "-NonInteractive", "-Command",
+                    "Get-CimInstance Win32_Process -Filter \"Name LIKE '%language_server%'\" | Select-Object -ExpandProperty CommandLine"
+                ],
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                text=True,
+                timeout=2.0
+            )
+            match = re.search(r"--csrf_token(?:\s+|=)([a-f0-9\-]+)", out)
+            if match:
+                return match.group(1)
+        except Exception:
+            pass
+        return None
 
-        return ordered_ports, csrf
+    def _inspect_processes(
+        self,
+    ) -> Tuple[Optional[set], List[str], List[Tuple[int, str, str]], List[int], Optional[str], bool]:
+        """Inspect running language_server processes via psutil.
+
+        Returns (live_ls_pids, app_data_dirs, proc_endpoints, candidate_ports, legacy_csrf, saw_cmdline).
+        """
+        try:
+            import psutil
+        except ImportError:
+            return None, [], [], [], None, False
+
+        live_ls_pids = set()
+        app_data_dirs: List[str] = []
+        proc_endpoints: List[Tuple[int, str, str]] = []
+        candidate_ports: List[int] = []
+        legacy_csrf: Optional[str] = None
+        saw_cmdline = False
+
+        for proc in psutil.process_iter(['pid', 'name']):
+            try:
+                name = (proc.info.get('name') or '').lower()
+                if 'language_server' not in name:
+                    continue
+                pid = proc.info.get('pid')
+                if isinstance(pid, int) and not isinstance(pid, bool):
+                    live_ls_pids.add(pid)
+
+                try:
+                    cmdline = proc.cmdline() or []
+                    if cmdline:
+                        saw_cmdline = True
+
+                    proc_csrf = None
+                    for i, arg in enumerate(cmdline):
+                        if arg == '--csrf_token' and i + 1 < len(cmdline):
+                            proc_csrf = cmdline[i + 1]
+                        elif arg.startswith('--csrf_token='):
+                            proc_csrf = arg.split('=', 1)[1]
+                        elif arg == '--app_data_dir' and i + 1 < len(cmdline):
+                            app_dir = cmdline[i + 1].strip()
+                            if app_dir and app_dir not in app_data_dirs:
+                                app_data_dirs.append(app_dir)
+                        elif arg.startswith('--app_data_dir='):
+                            app_dir = arg.split('=', 1)[1].strip()
+                            if app_dir and app_dir not in app_data_dirs:
+                                app_data_dirs.append(app_dir)
+
+                    proc_ports: List[int] = []
+                    try:
+                        for conn in proc.net_connections(kind='tcp'):
+                            if conn.status == psutil.CONN_LISTEN and conn.laddr:
+                                port = conn.laddr.port
+                                if port not in proc_ports:
+                                    proc_ports.append(port)
+                                if port not in candidate_ports:
+                                    candidate_ports.append(port)
+                    except Exception:
+                        pass
+
+                    if proc_csrf:
+                        if legacy_csrf is None:
+                            legacy_csrf = proc_csrf
+                        for port in proc_ports:
+                            proc_endpoints.append((port, proc_csrf, "https"))
+                except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                    continue
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                continue
+
+        return live_ls_pids, app_data_dirs, proc_endpoints, candidate_ports, legacy_csrf, saw_cmdline
+
+    def _is_daemon_pid_alive(self, pid: int, live_ls_pids: Optional[set] = None) -> Optional[bool]:
+        """Return True if pid is a live language_server, False if dead/unrelated, None if unknown."""
+        if live_ls_pids is not None:
+            if pid in live_ls_pids:
+                return True
+            try:
+                import psutil
+                proc = psutil.Process(pid)
+                return 'language_server' in (proc.name() or '').lower()
+            except Exception as e:
+                name = type(e).__name__
+                if name in ('NoSuchProcess', 'ZombieProcess'):
+                    return False
+                return None
+
+        if os.name == 'nt':
+            try:
+                import ctypes
+                from ctypes import wintypes
+                PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+                STILL_ACTIVE = 259
+                ERROR_INVALID_PARAMETER = 87
+                kernel32 = ctypes.windll.kernel32
+                handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+                if not handle:
+                    if kernel32.GetLastError() == ERROR_INVALID_PARAMETER:
+                        return False
+                    return None
+                try:
+                    exit_code = wintypes.DWORD()
+                    if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                        if exit_code.value != STILL_ACTIVE:
+                            return False
+                finally:
+                    kernel32.CloseHandle(handle)
+                return None
+            except Exception:
+                return None
+
+        try:
+            os.kill(pid, 0)
+            return None
+        except ProcessLookupError:
+            return False
+        except OSError:
+            return None
+
+    def _discover_daemon_endpoints(
+        self,
+        daemon_dirs: List[Path],
+        log_port: Optional[int] = None,
+        live_ls_pids: Optional[set] = None,
+    ) -> List[Tuple[int, str, str]]:
+        """Read Antigravity daemon JSON files and return live (port, csrf, scheme) endpoints."""
+        def _valid_port(val) -> Optional[int]:
+            if isinstance(val, int) and not isinstance(val, bool) and 1 <= val <= 65535:
+                return val
+            return None
+
+        candidates = []
+        for daemon_dir in daemon_dirs:
+            try:
+                if not daemon_dir.exists() or not daemon_dir.is_dir():
+                    continue
+                json_files = list(daemon_dir.glob("*.json"))
+            except OSError:
+                continue
+
+            for json_path in json_files:
+                try:
+                    with open(json_path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                except (OSError, ValueError, TypeError):
+                    continue
+
+                if not isinstance(data, dict):
+                    continue
+
+                csrf_raw = data.get("csrfToken") or data.get("csrf_token")
+                if not isinstance(csrf_raw, str) or not csrf_raw.strip():
+                    continue
+                csrf = csrf_raw.strip()
+
+                https_port = _valid_port(data.get("httpsPort")) or _valid_port(data.get("https_port"))
+                http_port = _valid_port(data.get("httpPort")) or _valid_port(data.get("http_port"))
+                if https_port is not None:
+                    port, scheme = https_port, "https"
+                elif http_port is not None:
+                    port, scheme = http_port, "http"
+                else:
+                    continue
+
+                pid = data.get("pid")
+                if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+                    alive = self._is_daemon_pid_alive(pid, live_ls_pids)
+                    if alive is False:
+                        continue
+                else:
+                    alive = None
+
+                try:
+                    mtime = json_path.stat().st_mtime
+                except OSError:
+                    mtime = 0.0
+
+                priority = (
+                    1 if (log_port and port == log_port) else 0,
+                    1 if alive is True else 0,
+                    mtime,
+                )
+                candidates.append((priority, (port, csrf, scheme)))
+
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        endpoints: List[Tuple[int, str, str]] = []
+        seen = set()
+        for _, endpoint in candidates:
+            if endpoint not in seen:
+                seen.add(endpoint)
+                endpoints.append(endpoint)
+        return endpoints
+
+    def _extract_csrf_from_process(self) -> Tuple[Optional[str], List[int]]:
+        """Inspect running language_server process to extract legacy --csrf_token
+        and any listening TCP ports.
+        """
+        _, _, _, candidate_ports, csrf, saw_cmdline = self._inspect_processes()
+
+        # Windows fallback: query via CIM if psutil didn't inspect any language_server cmdline
+        if not csrf and os.name == 'nt' and not saw_cmdline:
+            csrf = self._extract_csrf_via_cim()
+
+        return csrf, candidate_ports
+
+    def discover_endpoints(self) -> List[Tuple[int, str, str]]:
+        """Discover candidate (port, csrf_token, scheme) endpoints from daemon files, process cmdlines, and logs."""
+        log_port, log_csrf = self._read_main_log()
+        live_ls_pids, app_data_dirs, proc_endpoints, proc_ports, proc_csrf, saw_cmdline = self._inspect_processes()
+        daemon_endpoints = self._discover_daemon_endpoints(
+            self._get_daemon_dirs(app_data_dirs),
+            log_port=log_port,
+            live_ls_pids=live_ls_pids,
+        )
+
+        if not daemon_endpoints and not proc_csrf and os.name == 'nt' and not saw_cmdline:
+            proc_csrf = self._extract_csrf_via_cim()
+
+        combined: List[Tuple[int, str, str]] = []
+        seen = set()
+
+        def _add(ep: Tuple[int, str, str]):
+            if ep not in seen:
+                seen.add(ep)
+                combined.append(ep)
+
+        for ep in daemon_endpoints:
+            _add(ep)
+
+        legacy_csrf = proc_csrf or log_csrf
+        if legacy_csrf:
+            ordered_legacy_ports: List[int] = []
+            if log_port:
+                ordered_legacy_ports.append(log_port)
+            for cp in proc_ports:
+                if cp not in ordered_legacy_ports:
+                    ordered_legacy_ports.append(cp)
+
+            if log_port:
+                _add((log_port, legacy_csrf, "https"))
+            for ep in proc_endpoints:
+                _add(ep)
+            for port in ordered_legacy_ports:
+                _add((port, legacy_csrf, "https"))
+        else:
+            for ep in proc_endpoints:
+                _add(ep)
+
+        return combined
+
+    def discover_all_credentials(self) -> Tuple[List[int], Optional[str]]:
+        """Discover candidate ports and active CSRF token across daemon files, process cmdline, and logs."""
+        endpoints = self.discover_endpoints()
+        if not endpoints:
+            return [], None
+        primary_csrf = endpoints[0][1]
+        ports = [port for port, csrf, _ in endpoints if csrf == primary_csrf]
+        return ports, primary_csrf
 
     def discover_credentials(self) -> Tuple[Optional[int], Optional[str]]:
         ports, csrf = self.discover_all_credentials()
         return (ports[0] if ports else None), csrf
 
-    def _query_quota(self, port: int, csrf: str, timeout: float = 2.0) -> requests.Response:
-        url = f"https://127.0.0.1:{port}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
+    def _query_quota(self, port: int, csrf: str, timeout: float = 2.0, scheme: str = "https") -> requests.Response:
+        url = f"{scheme}://127.0.0.1:{port}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
         headers = {
             "Content-Type": "application/json",
             "x-codeium-csrf-token": csrf,
@@ -148,7 +387,12 @@ class AntigravityProvider(BaseProvider):
         # 1. Fast path: try cached credentials
         if self.cached_port and self.cached_csrf:
             try:
-                resp = self._query_quota(self.cached_port, self.cached_csrf, timeout=2.0)
+                resp = self._query_quota(
+                    self.cached_port,
+                    self.cached_csrf,
+                    timeout=2.0,
+                    scheme=self.cached_scheme,
+                )
                 if resp.status_code == 200:
                     windows = self._parse_response(resp.json())
                     self.last_port = self.cached_port
@@ -162,16 +406,16 @@ class AntigravityProvider(BaseProvider):
                         status_message=f"Connected (Port {self.cached_port})",
                         last_updated=now
                     )
-                # Stale token or wrong port -> invalidate cache and rediscover
-                self.cached_port = None
-                self.cached_csrf = None
-            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
-                self.cached_port = None
-                self.cached_csrf = None
+            except (requests.exceptions.RequestException, ValueError):
+                pass
+            # Stale token or wrong port -> invalidate cache and rediscover
+            self.cached_port = None
+            self.cached_csrf = None
+            self.cached_scheme = "https"
 
         # 2. Rediscover credentials
-        candidate_ports, csrf = self.discover_all_credentials()
-        if not csrf or not candidate_ports:
+        endpoints = self.discover_endpoints()
+        if not endpoints:
             return ProviderUsageState(
                 provider_id=self.provider_id,
                 provider_name=self.name,
@@ -179,20 +423,21 @@ class AntigravityProvider(BaseProvider):
                 brand_color=self.brand_color,
                 windows=[],
                 is_connected=False,
-                error_message="Antigravity language server not running. (Open Antigravity IDE)",
+                error_message="Antigravity language server not running. (Open Antigravity)",
                 status_message="Waiting for Antigravity...",
                 last_updated=now
             )
 
         last_error = None
-        for port in candidate_ports:
+        for port, csrf, scheme in endpoints:
             try:
-                resp = self._query_quota(port, csrf, timeout=2.0)
+                resp = self._query_quota(port, csrf, timeout=2.0, scheme=scheme)
                 if resp.status_code == 200:
+                    windows = self._parse_response(resp.json())
                     self.cached_port = port
                     self.cached_csrf = csrf
+                    self.cached_scheme = scheme
                     self.last_port = port
-                    windows = self._parse_response(resp.json())
                     return ProviderUsageState(
                         provider_id=self.provider_id,
                         provider_name=self.name,
