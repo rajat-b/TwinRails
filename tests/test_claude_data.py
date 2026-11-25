@@ -257,6 +257,34 @@ class RateLimitAndTokenTests(unittest.TestCase):
         finally:
             client.requests.Session = orig_session
 
+    def test_cookie_usage_recovers_from_403_wrong_org(self):
+        class FakeResponse:
+            def __init__(self, status_code, json_data):
+                self.status_code = status_code
+                self._json = json_data
+            def json(self):
+                return self._json
+
+        class FakeSession:
+            def __init__(self, *args, **kwargs):
+                pass
+            def get(self, url, *args, **kwargs):
+                if url.endswith("/organizations"):
+                    return FakeResponse(200, [{"uuid": "own_org"}])
+                if "organizations/own_org/usage" in url:
+                    return FakeResponse(200, {"five_hour": {"utilization": 5.0}})
+                return FakeResponse(403, {})
+
+        c = client.ClaudeClient(session_key="valid_key", org_id="other_org", auth_mode="cookie")
+        orig_session = client.requests.Session
+        try:
+            client.requests.Session = FakeSession
+            state = c._fetch_cookie_usage()
+            self.assertIsNone(state.error_message)
+            self.assertEqual(c.org_id, "own_org")
+        finally:
+            client.requests.Session = orig_session
+
 
 if __name__ == "__main__":
     unittest.main()

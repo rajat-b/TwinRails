@@ -685,9 +685,10 @@ class ClaudeClient:
                 timeout=15
             )
 
-            # If 404, the cached org_id may belong to a previous session or account.
-            # Re-discover the active organization UUID and retry once.
-            if usage_resp.status_code == 404:
+            # A 403 or 404 can mean the cached org_id belongs to another account,
+            # not that the key is bad. Look the organization up again and retry
+            # once. A bad key finds none, so its message below is unchanged.
+            if usage_resp.status_code in (403, 404):
                 fresh_org = self._discover_org_id(session, headers)
                 if fresh_org and fresh_org != self.org_id:
                     self.org_id = fresh_org

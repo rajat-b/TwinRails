@@ -946,12 +946,13 @@ class SettingsWindow:
                     if state.error_message:
                         self.test_status_lbl.configure(text=f"Failed: {state.error_message}", fg=WARNING_AMBER)
                     else:
+                        # Held until Save, with the key it belongs to: a test
+                        # alone must not change the saved config.
                         if client.org_id:
-                            self._last_tested_org_id = client.org_id
-                            self.cfg_mgr.config.org_id = client.org_id
+                            self._last_tested = (key, client.org_id)
                         self.test_status_lbl.configure(text="✓ Connected successfully!", fg=SUCCESS_GREEN)
                 self.window.after(0, _done)
-            except Exception as e:
+            except Exception:
                 def _err():
                     self.test_btn.configure(state=tk.NORMAL)
                     self.test_status_lbl.configure(text="Unexpected connection test error.", fg=WARNING_AMBER)
@@ -1151,11 +1152,12 @@ class SettingsWindow:
         cfg.enabled_providers = enabled_provs
         cfg.claude_auth_mode = self.auth_mode_var.get()
         new_key = self.key_var.get().strip()
+        tested_key, tested_org = getattr(self, "_last_tested", ("", ""))
         if new_key != cfg.session_key:
             cfg.session_key = new_key
-            cfg.org_id = getattr(self, "_last_tested_org_id", "") or ""
-        elif getattr(self, "_last_tested_org_id", ""):
-            cfg.org_id = self._last_tested_org_id
+            cfg.org_id = tested_org if tested_key == new_key else ""
+        elif tested_org and tested_key == new_key:
+            cfg.org_id = tested_org
         cfg.chatgpt_auth_mode = self.chatgpt_auth_mode_var.get()
         cfg.chatgpt_token = self.chatgpt_token_var.get().strip()
         cfg.chatgpt_account_id = self.chatgpt_account_id_var.get().strip()

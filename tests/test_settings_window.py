@@ -29,6 +29,25 @@ class SettingsWindowCookieTests(unittest.TestCase):
         raw = "myKey=custom_val_123; foo=bar"
         self.assertEqual(clean_cookie_val(raw, "myKey"), "custom_val_123")
 
+    def test_apply_ignores_org_tested_with_another_key(self):
+        from unittest.mock import MagicMock
+        from src.ui.settings_window import SettingsWindow
+
+        # No window: every Tk variable _apply() reads is a stand-in.
+        win = MagicMock()
+        win._metric_order, win._flyout_only_keys = [], set()
+        win._last_tested = ("fake_key_a", "org_a")
+        cfg = win.cfg_mgr.config
+        cfg.session_key, cfg.org_id = "fake_old_key", "org_old"
+
+        win.key_var.get.return_value = "fake_key_b"
+        SettingsWindow._apply(win)
+        self.assertEqual((cfg.session_key, cfg.org_id), ("fake_key_b", ""))
+
+        win.key_var.get.return_value = "fake_key_a"
+        SettingsWindow._apply(win)
+        self.assertEqual((cfg.session_key, cfg.org_id), ("fake_key_a", "org_a"))
+
     def test_settings_window_renders(self):
         import tkinter as tk
         from src.core.config import ConfigManager

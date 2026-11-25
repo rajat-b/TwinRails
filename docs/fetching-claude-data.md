@@ -239,6 +239,25 @@ would still hit the 429 loop. Settings instead explains each login choice as
 it is picked. Sign-in only gets an amber note about the 8-hour expiry and the
 5-minute updates.
 
+## The cookie route's organization ID
+
+The cookie route's usage address contains the account's organization ID. The
+widget looks it up from the session key. Settings saves the one a successful
+connection test found, so the next start can skip the lookup.
+
+A saved ID can end up belonging to a different account than the saved key.
+Two rules guard against that:
+
+- Settings saves a tested ID only with the exact key it was tested with. A
+  test alone changes nothing; Save does.
+- If the usage call answers 403 or 404, the client looks the ID up again and
+  retries once. A bad key finds no organization, so it still reports an
+  invalid or expired key.
+
+403 is included because we have not confirmed which status `claude.ai` returns
+for another account's organization. Retrying only on 404 would leave a 403
+case stuck reporting "invalid key" for a key that works.
+
 ## The terms angle
 
 Which route you use changes where you stand under Anthropic's terms, and not
