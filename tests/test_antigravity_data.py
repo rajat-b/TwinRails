@@ -13,6 +13,10 @@ import requests
 
 from src.providers.antigravity import AntigravityProvider
 
+# Patch objects, not "src.…" strings. Other test files put a stand-in `src`
+# package in sys.modules, and Python 3.10's patch() then cannot follow the
+# dotted name (3.11+ can, so it only fails on the 3.10 CI job).
+
 
 class AntigravityDataTests(unittest.TestCase):
     def setUp(self):
@@ -171,7 +175,7 @@ class AntigravityDataTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             fake_home = Path(tmp) / "home"
             custom_abs = Path(tmp) / "custom_abs"
-            with patch("src.providers.antigravity.Path.home", return_value=fake_home):
+            with patch.object(Path, "home", return_value=fake_home):
                 dirs = self.provider._get_daemon_dirs(
                     extra_app_data_dirs=[
                         "antigravity",
@@ -291,7 +295,7 @@ class AntigravityDataTests(unittest.TestCase):
             )
 
             with (
-                patch("src.providers.antigravity.Path.home", return_value=fake_home),
+                patch.object(Path, "home", return_value=fake_home),
                 patch.object(self.provider, "_get_appdata_log_path", return_value=log_file),
                 patch.object(
                     self.provider,
@@ -355,7 +359,7 @@ class AntigravityDataTests(unittest.TestCase):
             )
 
             with (
-                patch("src.providers.antigravity.Path.home", return_value=fake_home),
+                patch.object(Path, "home", return_value=fake_home),
                 patch.object(self.provider, "_get_appdata_log_path", return_value=log_file),
                 patch.object(
                     self.provider,
@@ -384,7 +388,7 @@ class AntigravityDataTests(unittest.TestCase):
 
             # Log-only legacy fallback when process cmdline has no token and saw_cmdline=False
             with (
-                patch("src.providers.antigravity.Path.home", return_value=fake_home),
+                patch.object(Path, "home", return_value=fake_home),
                 patch.object(self.provider, "_get_appdata_log_path", return_value=log_file),
                 patch.object(
                     self.provider,
