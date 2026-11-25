@@ -88,16 +88,17 @@ def _metric_choices(current_state, saved_keys) -> list[tuple[str, str]]:
     return choices
 
 
-def clean_cookie_val(raw: str, key_name: str = "") -> str:
+def clean_cookie_val(raw: str, key_name: str = "sessionKey") -> str:
     s = raw.strip().strip("\"' \t\r\n")
-    if key_name and f"{key_name}=" in s:
-        m = re.search(rf"{key_name}=([^;]+)", s)
-        if m:
-            s = m.group(1).strip()
-    elif "sessionKey=" in s and key_name == "sessionKey":
-        m = re.search(r"sessionKey=([^;]+)", s)
-        if m:
-            s = m.group(1).strip()
+    if not s:
+        return ""
+    target_key = key_name or "sessionKey"
+    m = re.search(rf"{target_key}\s*[=:]\s*([^;\r\n\t]+)", s)
+    if m:
+        return m.group(1).strip().strip("\"' \t\r\n")
+    m = re.search(rf"{target_key}\t+([^\t\r\n]+)", s)
+    if m:
+        return m.group(1).strip().strip("\"' \t\r\n")
     return s.strip("\"' \t\r\n")
 
 
@@ -382,6 +383,43 @@ class SettingsWindow:
         )
         self.test_status_lbl.pack(side=tk.LEFT, padx=(8, 0), fill=tk.X, expand=True)
         wrap_to_width(self.test_status_lbl)
+
+        # Instructions for finding and updating the sessionKey cookie
+        instructions_box = tk.Frame(
+            claude_box, bg=BG_MAIN, padx=10, pady=8,
+            highlightthickness=1, highlightbackground=BORDER_CARD
+        )
+        instructions_box.pack(fill=tk.X, pady=(10, 2))
+
+        tk.Label(
+            instructions_box,
+            text="How to get or update your sessionKey cookie:",
+            font=(FONT_FAMILY, FONT_SIZE_CAPTION, "bold"),
+            fg=TEXT_PRIMARY,
+            bg=BG_MAIN,
+            anchor="w"
+        ).pack(anchor="w", pady=(0, 4))
+
+        instructions_text = (
+            "1. Sign in to claude.ai in your browser (Chrome, Edge, Brave, or Firefox).\n"
+            "2. Press F12 (or right-click anywhere and select Inspect) to open Developer Tools.\n"
+            "3. Switch to the Application tab (in Firefox: Storage tab).\n"
+            "4. In the left sidebar, expand Storage → Cookies → select https://claude.ai.\n"
+            "5. Find the cookie named sessionKey and copy its Value (starts with sk-ant-sid01-…).\n"
+            "6. Click Paste above, verify with Test Claude Connection, then click Save & Apply.\n\n"
+            "Tip: When your session expires or you log out, repeat these steps to paste the new cookie."
+        )
+        inst_lbl = tk.Label(
+            instructions_box,
+            text=instructions_text,
+            font=(FONT_FAMILY, FONT_SIZE_CAPTION),
+            fg=TEXT_MUTED,
+            bg=BG_MAIN,
+            justify="left",
+            anchor="w"
+        )
+        inst_lbl.pack(fill=tk.X)
+        wrap_to_width(inst_lbl)
 
         # --- Section: Antigravity Connection Status ---
         tk.Label(scroll_content, text="Antigravity Connection", font=(FONT_FAMILY, FONT_SIZE_HEADING, "bold"), fg=TEXT_PRIMARY, bg=BG_MAIN).pack(anchor="w", pady=(0, 4))
@@ -897,8 +935,10 @@ class SettingsWindow:
 
         def _worker():
             try:
+                # If key differs from saved config, do not pass stale org_id
+                cached_org = self.cfg_mgr.config.org_id if key == self.cfg_mgr.config.session_key else ""
                 client = ClaudeClient(
-                    session_key=key, org_id=self.cfg_mgr.config.org_id, auth_mode=mode
+                    session_key=key, org_id=cached_org, auth_mode=mode
                 )
                 state = client.fetch_usage()
                 def _done():
@@ -906,9 +946,12 @@ class SettingsWindow:
                     if state.error_message:
                         self.test_status_lbl.configure(text=f"Failed: {state.error_message}", fg=WARNING_AMBER)
                     else:
+                        if client.org_id:
+                            self._last_tested_org_id = client.org_id
+                            self.cfg_mgr.config.org_id = client.org_id
                         self.test_status_lbl.configure(text="✓ Connected successfully!", fg=SUCCESS_GREEN)
                 self.window.after(0, _done)
-            except Exception:
+            except Exception as e:
                 def _err():
                     self.test_btn.configure(state=tk.NORMAL)
                     self.test_status_lbl.configure(text="Unexpected connection test error.", fg=WARNING_AMBER)
@@ -1107,7 +1150,12 @@ class SettingsWindow:
         cfg = self.cfg_mgr.config
         cfg.enabled_providers = enabled_provs
         cfg.claude_auth_mode = self.auth_mode_var.get()
-        cfg.session_key = self.key_var.get().strip()
+        new_key = self.key_var.get().strip()
+        if new_key != cfg.session_key:
+            cfg.session_key = new_key
+            cfg.org_id = getattr(self, "_last_tested_org_id", "") or ""
+        elif getattr(self, "_last_tested_org_id", ""):
+            cfg.org_id = self._last_tested_org_id
         cfg.chatgpt_auth_mode = self.chatgpt_auth_mode_var.get()
         cfg.chatgpt_token = self.chatgpt_token_var.get().strip()
         cfg.chatgpt_account_id = self.chatgpt_account_id_var.get().strip()

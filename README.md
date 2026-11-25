@@ -47,7 +47,8 @@ starts the widget in the background.
 
 - Antigravity connects automatically if the IDE is open.
 - If Claude Code is signed in, the widget can read its local OAuth token.
-  Otherwise, paste your Claude `sessionKey` cookie to track Claude.ai limits.
+  Otherwise, paste your Claude `sessionKey` cookie to track Claude.ai limits
+  (In your browser on claude.ai: press F12 → Application tab, or Storage in Firefox → Cookies → `https://claude.ai` → copy `sessionKey`).
   This cookie is a browser login credential, so only enter it if you accept
   the risks below.
 - Choose which metrics you want displayed on the taskbar bar.

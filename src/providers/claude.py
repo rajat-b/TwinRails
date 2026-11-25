@@ -1,4 +1,4 @@
-﻿"""
+"""
 Claude AI Provider for fetching usage limits from claude.ai API.
 """
 
@@ -21,15 +21,21 @@ class ClaudeProvider(BaseProvider):
         self.client = ClaudeClient(session_key=session_key, org_id=org_id, auth_mode=auth_mode)
 
     def update_credentials(self, session_key: str, org_id: str = "", auth_mode: str = "auto"):
-        self.session_key = session_key
-        self.org_id = org_id
-        self.client.update_credentials(session_key, org_id, auth_mode)
+        clean_key = session_key.strip()
+        if clean_key != self.session_key:
+            self.org_id = ""
+        else:
+            self.org_id = org_id.strip()
+        self.session_key = clean_key
+        self.client.update_credentials(session_key, self.org_id, auth_mode)
 
     def fetch_usage(self, demo_mode: bool = False) -> ProviderUsageState:
         if demo_mode:
             raw_state = self.client.get_demo_state()
         else:
             raw_state = self.client.fetch_usage()
+            if self.client.org_id and self.client.org_id != self.org_id:
+                self.org_id = self.client.org_id
 
         windows = []
         if raw_state.session:

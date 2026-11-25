@@ -409,8 +409,12 @@ class ClaudeClient:
         self._oauth_reading_mono = 0.0
 
     def update_credentials(self, session_key: str, org_id: str = "", auth_mode: str = "auto"):
-        self.session_key = session_key.strip()
-        self.org_id = org_id.strip()
+        clean_key = session_key.strip()
+        if clean_key != self.session_key:
+            self.org_id = ""
+        else:
+            self.org_id = org_id.strip()
+        self.session_key = clean_key
         self.auth_mode = auth_mode
 
     def get_demo_state(self) -> ClaudeUsageState:
@@ -615,6 +619,25 @@ class ClaudeClient:
         # Do not fetch claude.ai with a cookie just to fill this one metric.
         return self._state_from_usage_data(data)
 
+    def _discover_org_id(self, session: requests.Session, headers: dict) -> Optional[str]:
+        """Query https://claude.ai/api/organizations to find the active org UUID for the sessionKey."""
+        try:
+            org_resp = session.get(
+                "https://claude.ai/api/organizations",
+                headers=headers,
+                cookies={"sessionKey": self.session_key},
+                timeout=15
+            )
+            if org_resp.status_code == 200:
+                orgs = org_resp.json()
+                if isinstance(orgs, list) and len(orgs) > 0:
+                    for org in orgs:
+                        if isinstance(org, dict) and org.get("uuid"):
+                            return org["uuid"]
+        except Exception:
+            pass
+        return None
+
     def _fetch_cookie_usage(self) -> ClaudeUsageState:
         """Fetch from claude.ai using the browser TLS fingerprint it requires."""
         if not self.session_key:
@@ -622,10 +645,6 @@ class ClaudeClient:
 
         try:
             session = requests.Session(impersonate="chrome124")
-            cookies = {"sessionKey": self.session_key}
-            if self.org_id:
-                cookies["lastActiveOrg"] = self.org_id
-
             headers = {
                 "Accept": "application/json",
                 "Referer": "https://claude.ai/",
@@ -633,33 +652,32 @@ class ClaudeClient:
             }
 
             # Discover org_id if not known
-            org_id = self.org_id
-            if not org_id:
-                org_resp = session.get(
-                    "https://claude.ai/api/organizations",
-                    headers=headers,
-                    cookies=cookies,
-                    timeout=15
-                )
-                if org_resp.status_code in (401, 403):
-                    return ClaudeUsageState(
-                        is_demo=False,
-                        error_message="Session key is invalid or expired. Please update in Settings."
-                    )
-                if org_resp.status_code == 200:
-                    orgs = org_resp.json()
-                    if isinstance(orgs, list) and len(orgs) > 0:
-                        org_id = orgs[0].get("uuid", "")
-                        self.org_id = org_id
+            if not self.org_id:
+                self.org_id = self._discover_org_id(session, headers) or ""
 
-            if not org_id:
+            if not self.org_id:
+                try:
+                    chk = session.get(
+                        "https://claude.ai/api/organizations",
+                        headers=headers,
+                        cookies={"sessionKey": self.session_key},
+                        timeout=15
+                    )
+                    if chk.status_code in (401, 403):
+                        return ClaudeUsageState(
+                            is_demo=False,
+                            error_message="Session key is invalid or expired. Please update in Settings."
+                        )
+                except Exception:
+                    pass
                 return ClaudeUsageState(
                     is_demo=False,
                     error_message="Could not detect Claude organization. Please check session key."
                 )
 
             # Query usage endpoint
-            usage_url = f"https://claude.ai/api/organizations/{org_id}/usage"
+            cookies = {"sessionKey": self.session_key, "lastActiveOrg": self.org_id}
+            usage_url = f"https://claude.ai/api/organizations/{self.org_id}/usage"
             usage_resp = session.get(
                 usage_url,
                 headers=headers,
@@ -667,11 +685,22 @@ class ClaudeClient:
                 timeout=15
             )
 
+            # If 404, the cached org_id may belong to a previous session or account.
+            # Re-discover the active organization UUID and retry once.
+            if usage_resp.status_code == 404:
+                fresh_org = self._discover_org_id(session, headers)
+                if fresh_org and fresh_org != self.org_id:
+                    self.org_id = fresh_org
+                    usage_url = f"https://claude.ai/api/organizations/{self.org_id}/usage"
+                    cookies["lastActiveOrg"] = self.org_id
+                    usage_resp = session.get(
+                        usage_url,
+                        headers=headers,
+                        cookies=cookies,
+                        timeout=15
+                    )
+
             if usage_resp.status_code in (401, 403):
-                # A key can expire mid-session (this was only checked on the
-                # org-discovery call above, which is skipped once org_id is
-                # cached) -- give the same actionable message instead of a
-                # bare status code.
                 return ClaudeUsageState(
                     is_demo=False,
                     error_message="Session key is invalid or expired. Please update in Settings."

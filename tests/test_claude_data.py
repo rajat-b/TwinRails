@@ -215,6 +215,48 @@ class RateLimitAndTokenTests(unittest.TestCase):
         c._fetch_cookie_usage = self.live
         self.assertEqual(c.fetch_usage().session.utilization, 12.0)
 
+    def test_update_credentials_resets_stale_org_id_on_key_change(self):
+        c = client.ClaudeClient(session_key="key_1", org_id="org_1")
+        self.assertEqual(c.org_id, "org_1")
+        c.update_credentials("key_2", "org_1")
+        self.assertEqual(c.org_id, "")
+        self.assertEqual(c.session_key, "key_2")
+
+    def test_cookie_usage_recovers_from_404_stale_org(self):
+        c = client.ClaudeClient(session_key="valid_key", org_id="stale_org", auth_mode="cookie")
+
+        class FakeResponse:
+            def __init__(self, status_code, json_data):
+                self.status_code = status_code
+                self._json = json_data
+            def json(self):
+                return self._json
+
+        def fake_get(url, *args, **kwargs):
+            if "organizations/stale_org/usage" in url:
+                return FakeResponse(404, {})
+            if url.endswith("/organizations"):
+                return FakeResponse(200, [{"uuid": "fresh_org", "name": "Org"}])
+            if "organizations/fresh_org/usage" in url:
+                return FakeResponse(200, {"five_hour": {"utilization": 5.0, "resets_at": None}})
+            return FakeResponse(404, {})
+
+        class FakeSession:
+            def __init__(self, *args, **kwargs):
+                pass
+            def get(self, url, *args, **kwargs):
+                return fake_get(url, *args, **kwargs)
+
+        orig_session = client.requests.Session
+        try:
+            client.requests.Session = FakeSession
+            state = c._fetch_cookie_usage()
+            self.assertIsNone(state.error_message)
+            self.assertEqual(c.org_id, "fresh_org")
+            self.assertEqual(state.session.utilization, 5.0)
+        finally:
+            client.requests.Session = orig_session
+
 
 if __name__ == "__main__":
     unittest.main()
