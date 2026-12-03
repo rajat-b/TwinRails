@@ -218,9 +218,10 @@ class UsageWindow:
             dt = self.exact_datetime_str
             return f"resets in {cd} ({dt})" if dt else f"resets in {cd}"
 
-    def _short_clock(self, dt: Optional[datetime]) -> str:
+    def _short_clock(self, dt: Optional[datetime], with_day: bool = True) -> str:
         """Compact local wall-clock stamp for the taskbar row -- "4:12p", or
-        "We 4:12p" once the window is long enough that the day matters.
+        "We 4:12p" once the window is long enough that the day matters
+        (unless with_day is False).
 
         Deliberately compact rather than the "4:12 PM" the flyout uses. The
         taskbar row now carries three time facts side by side (countdown,
@@ -233,11 +234,27 @@ class UsageWindow:
             local_dt = dt.astimezone()
             hm = local_dt.strftime("%I:%M").lstrip("0")
             ampm = local_dt.strftime("%p")[0].lower()
-            if self.window_hours <= 24:
+            if self.window_hours <= 24 or not with_day:
                 return f"{hm}{ampm}"
             return f"{local_dt.strftime('%a')[:2]} {hm}{ampm}"
         except Exception:
             return ""
+
+    @property
+    def taskbar_reset_label(self) -> str:
+        """The reset time as the taskbar row shows it: one value, the clock
+        time -- "4:12p", or "Su 4:12p" for a weekly window.
+
+        It used to carry its countdown too ("Su 4:12p (3d 3h)"). That was
+        dropped on 2026-12-03 to narrow the bar: the reset slot was the
+        widest thing in the row after the bar, and the countdown is the
+        part the row already shows another way -- the time rail under the
+        bar is that countdown, drawn. The forecast keeps its own countdown,
+        because a run-out moment has no rail of its own. The tray tooltip
+        still uses compact_reset_label, which keeps both."""
+        if not self.resets_at:
+            return self.countdown_text
+        return self._short_clock(self.resets_at) or self.countdown_text
 
     @property
     def compact_reset_label(self) -> str:
@@ -307,9 +324,9 @@ class UsageWindow:
           on pace to run out -> "→3:05p (1h 19m)"  (when you go dry)
           otherwise          -> "→78%"             (where you finish)
 
-        The first form is bracketed exactly like compact_reset_label, and
-        for the same reason: the clock time is the fact, the countdown is
-        how long you have got, and the pair belongs together. Only this form
+        The first form brackets its countdown after the clock time: the
+        clock time is the fact, the countdown is how long you have got, and
+        the pair belongs together. Only this form
         gets a countdown -- there is no moment to count down to when the
         projection is a landing percentage.
 
@@ -326,7 +343,10 @@ class UsageWindow:
         point of this branch is that you do not."""
         eta = self.projected_exhaustion_at
         if eta:
-            t = self._short_clock(eta)
+            # No weekday, even for a weekly window ("→9:51p (2d 8h)", not
+            # "→Sa 9:51p (2d 8h)"): the bracketed countdown already says how
+            # many days away it is. Dropped on 2026-12-03 to narrow the bar.
+            t = self._short_clock(eta, with_day=False)
             if not t:
                 return ""
             cd = format_countdown(eta)
@@ -483,6 +503,10 @@ class CreditsMetric:
 
     @property
     def compact_reset_label(self) -> str:
+        return self.remaining_label
+
+    @property
+    def taskbar_reset_label(self) -> str:
         return self.remaining_label
 
     @property

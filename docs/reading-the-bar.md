@@ -4,7 +4,7 @@ Each metric row draws two horizontal tracks, and they measure different
 things. Getting them mixed up is the mistake this layout exists to prevent.
 
 ```
-  5H  [############--------------]  62%   9:36p (2h 45m)   →8:15p (1h 19m)
+  5H  [############--------------]  62%  9:36p  →8:15p (1h 19m)
       ~~~~~~~~~|~~~~~~~~|##########
                ^ now    ^ you run dry here
 ```
@@ -58,6 +58,59 @@ boundaries in quota consumed. The rail below is the time axis. A weekly
 calendar day that begins at midnight. This distinction matters when a
 weekly window resets in the middle of a day.
 
+## Fable inside the weekly row
+
+Claude reports Fable's weekly limit as its own window. It resets at the same
+moment as the all-models weekly window: both read 2026-12-06 11:00 UTC when
+checked against the live API on 2026-12-03. Same reset means same time rail
+and same *now* needle, so Fable only needs its own quota bar and its own
+numbers. It gets them inside the Claude `7D` row:
+
+```
+  ✱ 7D  [######--------]  38%            →69%
+    FAB [##########----]  62%  Sa 4:30p  →9:30p (2d 8h)
+        ~~~~~~~~~|~~~~~~~~~~~~|####
+```
+
+- The 14px usage bar splits into two 6px bars with a 2px gap. All models is
+  on top, Fable below. Each has its own pacing colour.
+- The tag, percentage and forecast become two lines in 7pt, one per bar.
+  The reset time stays one full-size line, because both limits share it.
+- Each bar always gets its own forecast line. So when both limits are on
+  pace to run out, both run-out times show. When only one is, you can see
+  which one.
+- The rail has one red tail, starting at whichever limit runs dry first,
+  and a stop cap for each limit that runs dry.
+
+The row's width and height do not change. Settings → Taskbar Bar Appearance
+→ **Show Fable inside the Claude weekly row** turns it off and gives back the
+plain one-bar row. It is on by default.
+
+When it does not appear:
+
+- **The two windows reset at different times** (more than 5 minutes apart).
+  One rail cannot show two clocks honestly, so the row stays plain. Fable is
+  then only in the flyout, unless you pick it as its own taskbar row.
+- **Fable is already its own taskbar row**, so it is not drawn twice.
+- **The Claude `7D` row is compact.** A compact row has no bar to split.
+- **Other models.** Only Fable is paired. Opus and Sonnet windows still show
+  as their own rows (`OPU`, `SON`) if you pick them.
+
+The stacked text lines are measured, not fixed. Lined up exactly with the
+two bars, their centres would be only 8px apart, and 7pt digits are about
+9px tall at 125% scaling, so the lines would touch. `pair_text_centres()`
+spreads them to the font's ascent less 1px. The bottom line ends up level
+with the time rail; that is fine, because nothing else is drawn in the text
+columns under the bar. Checked in a capture at 125% scaling only.
+
+Rejected alternatives:
+
+- **A third row in each column.** It does not fit a 48px taskbar at 100%
+  scaling.
+- **A fifth column.** It adds 100px or more of width.
+- **One slot that alternates between the two limits** every few seconds.
+  It keeps the size, but you can never see both numbers at once.
+
 ## Why the projection is not drawn on the bar
 
 It used to be. `custom_progress.py` and `taskbar_bar.py` both drew the
@@ -108,15 +161,21 @@ coloured separately:
 
 | Field | Example | Meaning |
 |---|---|---|
-| reset | `9:36p (2h 45m)` | when the window resets, and how long that is |
+| reset | `9:36p`, or `Su 4:29p` for a weekly window | when the window resets |
 | pace projection | `→8:15p (1h 19m)` or `→40%` | where this pace lands you |
 
-Each clock time carries its own countdown in brackets. The clock time leads
-because it is the fixed fact; the countdown is derived from it and from now.
-Bracketing rather than dot-separating is what makes the pairing visible: as
-four dot-separated values (`2h 45m · 9:36p · →8:15p · 1h 19m`) the row is
-four equally-weighted numbers with no grouping, and you have to work out
-which countdown belongs to which time.
+The reset is one value: the clock time, with the day for a weekly window.
+Until 2026-12-03 it also carried its countdown in brackets,
+`Su 4:29p (2d 22h)`. That was cut to narrow the bar (see Widths, below). The
+countdown was the part the row already shows another way: the time rail
+under the bar *is* the time left until the reset, drawn. The tray tooltip
+still shows both. The trade-off is real: "how many hours until it resets"
+is now something you read off the rail or work out, not a number.
+
+The run-out projection keeps its countdown, bracketed after its clock time,
+because a run-out moment has no rail of its own. It has no weekday, even in
+a weekly window: `→9:51p (2d 8h)`, not `→Sa 9:51p (2d 8h)`. The countdown
+already says how many days away it is.
 
 The projection has two forms and one meaning. When you are on track to run
 out before the reset, it is the clock time you go dry plus how long you have
@@ -137,26 +196,46 @@ denominator is tiny and the projection swings wildly between refreshes.
 
 ## Widths
 
-The four text slots are sized at startup from the widest text each can
-hold, measured in the running app's own fonts, plus a little slack —
+The tag and percentage slots are sized at startup from the widest text each
+can hold, measured in the running app's own fonts, plus a little slack —
 `_calibrate_text_slots()` in `taskbar_bar.py`. They are not fixed pixel
 counts, because the text is not a fixed pixel size (see the gotcha below).
-The widest strings and what they measure:
+
+The time and pace slots are sized again on **every update**, to the widest
+text actually in that column, plus 4px, rounded up to a 10px step —
+`fit_text_slot()`. The forecast starts right after the longest reset time in
+its column, instead of after room for the longest reset time there could
+ever be. That wasted space was the wide empty gap visible between the two
+fields before 2026-12-03.
+
+The 10px step is what keeps the bar from twitching. A countdown going from
+`(2d 8h)` to `(1d 23h)` changes its text by a few pixels, which usually
+stays inside the same step. The bar's width still changes now and then, for
+example when a forecast turns from `→66%` into a red run-out time. In the
+taskbar, the bar is re-placed beside the tray every update, so its left edge
+moves by that much.
+
+The worst-case strings are still calibrated, for the first frame before any
+data arrives:
 
 | Slot | Widest string | 100% scaling | 125% scaling | Slot at 125% |
 |---|---|---|---|---|
 | `TAG_W` (8pt bold) | `✱ OPU` | 39px | 46px | 49 |
 | `PCT_W` (9pt bold) | `100%` | 31px | 40px | 43 |
-| `TIME_W` (9pt) | `Mo 12:34p (6d 23h)` | 101px | 129px | 139 |
-| `PACE_W` (9pt) | `→Mo 12:34p (6d 23h)` | 111px | 142px | 152 |
+| `TIME_W` (9pt) | `Mo 12:34p` | 55px | 70px | 80 |
+| `PACE_W` (9pt) | `→12:34p (6d 23h)` | 90px | 116px | 126 |
 
-At 100% the slots come out at 42, 34, 111 and 121, which is the old
-hard-coded layout to within a pixel; `Mo` turned out 1px wider than the `We`
-the old numbers were measured from. A four-metric two-column bar is 1060px
-wide at 100% and 1210px at 125%. When adding anything to the row, add its
-widest string to `_TEXT_SLOT_SAMPLES` rather than hard-coding a width.
+Measured widths of the whole bar at 125% scaling, from captures on
+2026-12-03:
 
-There is no slack left elsewhere in the row to reclaim.
+| | Before | After |
+|---|---|---|
+| Four metrics (demo data) | 1,216px | 924px |
+| Claude column only (live data, Fable paired) | 624px | 483px |
+
+When adding anything to the row, add its widest string to
+`_TEXT_SLOT_SAMPLES` rather than hard-coding a width, and include it in what
+`update_state()` measures for `fit_text_slot()`.
 Claude's scoped weekly rows use the first three letters of the model name
 (`FAB`, `OPU`, `SON`) in that slot, since another `7D` would make the
 all-model and model-specific rows indistinguishable. The full name stays in
@@ -187,16 +266,14 @@ Two traps for anyone measuring by hand:
   the taskbar's height limits them and it does not grow with the text. So
   the whole bar is wider on a scaled display. At 150% a four-metric layout
   should come to roughly 1350px (estimated from the 125% measurements, not
-  measured), which may not fit beside the centred taskbar icons on a
-  1920px-wide screen. Choose fewer metrics or compact rows there, or use the
-  width lever below.
+  measured). That estimate predates the 2026-12-03 narrowing, which took
+  about a quarter off at 125%; the 150% width has not been re-measured.
 
-**The width lever**, if the row ever has to get narrower, is the weekday
-prefix on these clock times. Once a countdown sits in brackets beside it,
-`12:34p (6d 23h)` cannot be misread as today, so `We` is convenience rather
-than information. Dropping it from both fields gives back roughly 54px per
-column. It is kept because the exact time — weekday included — is the part
-of this row that gets used for planning.
+**Width levers already used** (2026-12-03): the reset's countdown, the
+forecast's weekday, and sizing the time slots to their text. **The next
+lever**, if the row ever has to get narrower again, is the bar itself:
+170px to 140px saves 30px per column. It was rejected then because the
+weekly bar's day sections would be only 20px apart.
 
 ## Metrics with no clock
 

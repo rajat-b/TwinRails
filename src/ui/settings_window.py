@@ -782,6 +782,25 @@ class SettingsWindow:
             selectcolor=BG_MAIN, anchor="w"
         ).pack(anchor="w", pady=(8, 0))
 
+        self.show_fable_pair_var = tk.BooleanVar(
+            value=getattr(self.cfg_mgr.config, "show_fable_in_weekly_row", True)
+        )
+        tk.Checkbutton(
+            appearance_box,
+            text="Show Fable inside the Claude weekly row",
+            variable=self.show_fable_pair_var,
+            font=(FONT_FAMILY, FONT_SIZE_BODY), fg=TEXT_PRIMARY, bg=BG_CARD,
+            selectcolor=BG_MAIN, anchor="w"
+        ).pack(anchor="w", pady=(8, 0))
+        tk.Label(
+            appearance_box,
+            text="Splits the Claude 7D bar into two thin bars: all models on top, "
+                 "Fable below. The bar stays the same size. Only works when the "
+                 "Claude 7D row is on the taskbar and Fable is not its own row.",
+            font=(FONT_FAMILY, FONT_SIZE_CAPTION), fg=TEXT_MUTED, bg=BG_CARD,
+            wraplength=420, justify="left", anchor="w"
+        ).pack(fill=tk.X, pady=(2, 0))
+
         # --- Section: Polling Interval ---
         tk.Label(scroll_content, text="Refresh Interval", font=(FONT_FAMILY, FONT_SIZE_HEADING, "bold"), fg=TEXT_PRIMARY, bg=BG_MAIN).pack(anchor="w", pady=(0, 4))
         poll_box = tk.Frame(scroll_content, bg=BG_CARD, padx=14, pady=10, highlightthickness=1, highlightbackground=BORDER_CARD)
@@ -1170,6 +1189,7 @@ class SettingsWindow:
         cfg.bar_bg_color_light = self._safe_hex(self.bar_color_light_var.get(), cfg.bar_bg_color_light)
         cfg.bar_transparent_bg = bool(self.bar_transparent_var.get())
         cfg.show_time_divisions = bool(self.show_time_divisions_var.get())
+        cfg.show_fable_in_weekly_row = bool(self.show_fable_pair_var.get())
         cfg.poll_interval_seconds = self.poll_var.get()
         cfg.show_docked_bar = self.show_bar_var.get()
         cfg.docked_bar_locked = self.lock_bar_var.get()
