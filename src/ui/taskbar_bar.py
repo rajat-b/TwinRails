@@ -77,11 +77,11 @@ BAR_GAP = 5
 PCT_GAP = 8
 PCT_W = 34
 TIME_GAP = 4
-# Was 122 back when this slot held "1h 28m (4:12 PM)". It now holds the
-# exact reset clock time with its countdown bracketed after it, and the pace
-# projection lives in its own slot beside it so the two can be coloured
-# separately -- and, in the run-out case, carries a bracketed countdown of
-# its own.
+# Was 122 back when this slot held "1h 28m (4:12 PM)". It now holds just the
+# reset clock time ("Su 4:29p"; its bracketed countdown was dropped on
+# 2026-12-03, see UsageWindow.taskbar_reset_label), and the pace projection
+# lives in its own slot beside it so the two can be coloured separately --
+# and, in the run-out case, carries a bracketed countdown of its own.
 #
 # The four text slot widths below (TAG_W, PCT_W, TIME_W, PACE_W) are only
 # their values at 100% Windows display scaling. _calibrate_text_slots()
@@ -89,11 +89,10 @@ TIME_GAP = 4
 # in the running app's own fonts, plus the slack in _TEXT_SLOT_SLACK. Read
 # its docstring before hard-coding a width here again.
 #
-# There is no slack to reclaim elsewhere in the row. The width lever, if one
-# is ever needed, is dropping the weekday prefix from these clock times: the
-# bracketed countdown already rules out reading "12:34p" as today, so "Mo" is
-# convenience rather than information, and removing it from both fields
-# would give back roughly 54px per column at 100%.
+# These calibrated widths are now only the worst case, used before the first
+# update. Each update sizes the time and pace slots of each column to the text
+# actually in it (fit_text_slot), which is what removed the wide empty gap
+# between the reset time and the forecast.
 TIME_W = 110
 PACE_GAP = 8
 PACE_W = 120
@@ -118,13 +117,14 @@ MARKER_PROTRUSION = 2
 # within a pixel -- "Mo" turned out 1px wider than the "We" they were
 # measured from.
 _DAYS = ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
-_TIME_SAMPLES = tuple(f"{d} 12:34{ap} (6d 23h)" for d in _DAYS for ap in "ap")
+_TIME_SAMPLES = tuple(f"{d} 12:34{ap}" for d in _DAYS for ap in "ap")
+_PACE_SAMPLES = tuple(f"→12:34{ap} (6d 23h)" for ap in "ap")
 _TEXT_SLOT_SAMPLES = {
     "TAG_W": ((FONT_FAMILY, 8, "bold"),
               ("✱ OPU", "✱ SON", "✱ FAB", "✦ ARG", "✱ 5H", "✱ 7D", "✦ 5H", "✦ 7D", "֍ 5H", "֍ 7D", "✱ $")),
     "PCT_W": ((FONT_FAMILY, 9, "bold"), ("100%",)),
     "TIME_W": ((FONT_FAMILY, 9), _TIME_SAMPLES),
-    "PACE_W": ((FONT_FAMILY, 9), tuple("→" + s for s in _TIME_SAMPLES)),
+    "PACE_W": ((FONT_FAMILY, 9), _PACE_SAMPLES),
 }
 _TEXT_SLOT_SLACK = {"TAG_W": 3, "PCT_W": 3, "TIME_W": 10, "PACE_W": 10}
 
@@ -170,6 +170,31 @@ def _calibrate_text_slots(root) -> None:
                              + TIME_GAP + TIME_W + PACE_GAP + PACE_W)
     ROW_CONTENT_W = ROW_CONTENT_W_FULL
     CANVAS_CONTENT_W = ICON_W + ICON_GAP + ROW_CONTENT_W
+
+# Each update sizes the time and pace slots to the widest text actually in
+# that column, plus FIT_SLACK, rounded up to TEXT_SLOT_STEP. The step is what
+# keeps the bar from twitching: a countdown going from "(2d 8h)" to
+# "(1d 23h)" changes the text by a few pixels, which usually stays inside the
+# same 10px step, so the width changes only now and then. Sizing to the worst
+# case instead ("Mo 12:34p (6d 23h)") is what left a ~40px empty gap between
+# the reset time and the forecast on a normal day.
+TEXT_SLOT_STEP = 10
+FIT_SLACK = 4
+
+
+def fit_text_slot(text_widths) -> int:
+    """Width for one text slot holding texts of these pixel widths. 0 when
+    there is nothing to show in it."""
+    widest = max((w for w in text_widths if w > 0), default=0)
+    if widest <= 0:
+        return 0
+    return TEXT_SLOT_STEP * math.ceil((widest + FIT_SLACK) / TEXT_SLOT_STEP)
+
+
+def row_content_width(compact: bool, time_w: int, pace_w: int) -> int:
+    """One column's width for the given time and pace slot widths."""
+    head = TAG_W + PCT_GAP + PCT_W if compact else TAG_W + BAR_GAP + BAR_WIDTH + PCT_GAP + PCT_W
+    return head + TIME_GAP + time_w + PACE_GAP + pace_w
 
 # The refresh countdown: an octagon traced around the pulse mark that
 # empties as the auto-refresh interval elapses (drawn at 2px over a 1px track),
@@ -335,6 +360,92 @@ MAX_TIME_DIVIDERS = 6  # Six internal boundaries make seven day sections.
 # as the window advances; with it, the cap is the event and the tail is its
 # consequence.
 RAIL_STOP_OVERHANG = 3
+
+# --- A model's weekly limit drawn inside the all-models weekly row ---------
+#
+# Claude reports Fable's weekly limit as its own window, but it resets at the
+# same moment as the all-models weekly window (checked against the live API
+# on 2026-12-03: both 2026-12-06 11:00 UTC). A shared reset means a shared
+# time rail and a shared "now" needle, so the only thing Fable adds is its own
+# quota bar and its own numbers. The row's usage bar splits into two thinner
+# bars -- all models on top, Fable below -- and the row stays the same size.
+#
+# Rejected: a third row per column (does not fit a 48px taskbar), a fifth
+# column (100px+ wider), and a slot that alternates between the two limits
+# every few seconds (you could never see both at once).
+#
+# When the two windows do NOT reset together the pairing is skipped: one rail
+# cannot honestly show two clocks. Fable then stays in the flyout, and can
+# still be picked as its own taskbar row in Settings.
+WEEKLY_PAIR_PRIMARY_KEYS = ("claude_seven_day", "seven_day")
+WEEKLY_PAIR_MODEL = "fable"
+PAIR_RESET_TOLERANCE_S = 300
+PAIR_BAR_GAP = 2
+PAIR_FONT_SIZE = 7
+
+
+def _scoped_model_name(metric) -> str:
+    """'Weekly · Fable' -> 'fable'. Empty for anything but a Claude
+    per-model weekly window."""
+    key = getattr(metric, "key", "") or ""
+    if getattr(metric, "provider_id", "") != "claude" or not key.startswith("limits_weekly_scoped_"):
+        return ""
+    return (getattr(metric, "label", "") or "").rsplit(" · ", 1)[-1].strip().lower()
+
+
+def find_weekly_pair(primary, all_metrics, shown_keys, enabled: bool):
+    """The Fable window to draw inside `primary`'s row, or None.
+
+    None unless the setting is on, `primary` is Claude's all-models weekly
+    window, a Fable window exists, it is not already its own taskbar row
+    (shown_keys), and both windows reset within PAIR_RESET_TOLERANCE_S of
+    each other."""
+    if not enabled or primary is None or getattr(primary, "key", "") not in WEEKLY_PAIR_PRIMARY_KEYS:
+        return None
+    for candidate in all_metrics or ():
+        name = _scoped_model_name(candidate)
+        if not name or name.split()[0] != WEEKLY_PAIR_MODEL:
+            continue
+        if candidate.key in shown_keys:
+            return None
+        a, b = getattr(primary, "resets_at", None), getattr(candidate, "resets_at", None)
+        if a is None or b is None or abs((a - b).total_seconds()) > PAIR_RESET_TOLERANCE_S:
+            return None
+        return candidate
+    return None
+
+
+def split_pair_bar(bar_y0: int, bar_y1: int):
+    """Split one usage bar's height into a top and a bottom bar with
+    PAIR_BAR_GAP between them: 14px -> 6 + 2 + 6."""
+    h = max(1, (bar_y1 - bar_y0 - PAIR_BAR_GAP) // 2)
+    return (bar_y0, bar_y0 + h), (bar_y1 - h, bar_y1)
+
+
+def pair_text_centres(row_y0: int, bar_y0: int, bar_y1: int, spacing: int):
+    """Vertical centres for the two stacked text lines of a paired row.
+
+    Lined up with the two bars would put their centres only 8px apart, and
+    7pt digits are about 9px tall at 125% scaling, so the lines would touch.
+    They are spread to `spacing` (the font's ascent less 1px, measured at
+    startup) around the bars' middle, but never so high that the top line
+    leaves the row. Nothing else is drawn in the text columns under the bar,
+    so the bottom line may sit level with the time rail."""
+    spacing = max(spacing, (bar_y1 - bar_y0 + PAIR_BAR_GAP) // 2)
+    mid = (bar_y0 + bar_y1) / 2
+    top = max(row_y0 + spacing / 2, mid - spacing / 2)
+    return top, top + spacing
+
+
+def pair_lockout_span(primary_ratio, pair_ratio):
+    """Where the shared rail's red tail starts, and where each limit's stop
+    cap goes, as fractions of the window. A ratio outside (0, 1) means that
+    limit is not on pace to run out, and gets no cap."""
+    def valid(r):
+        return r if r is not None and 0.0 < r < 1.0 else None
+    a, b = valid(primary_ratio), valid(pair_ratio)
+    starts = [r for r in (a, b) if r is not None]
+    return (min(starts) if starts else None), a, b
 
 SHELL_TRAY_CLASS = "Shell_TrayWnd"
 TRAY_NOTIFY_CLASS = "TrayNotifyWnd"
@@ -1325,6 +1436,8 @@ class TaskbarBarWidget:
             for row in self.bar_rows:
                 self.canvas.itemconfigure(row["tag_item"], fill=text_secondary)
                 self.canvas.itemconfigure(row["track_item"], fill=track_color, outline=track_outline)
+                self.canvas.itemconfigure(row["pair_tag_item"], fill=text_secondary)
+                self.canvas.itemconfigure(row["pair_track_item"], fill=track_color, outline=track_outline)
                 self.canvas.itemconfigure(row["marker_item"], fill=marker_color)
                 # The rail's own two neutral tones follow the sampled theme
                 # the same way the track and needle do. Its red parts do not
@@ -1771,6 +1884,16 @@ class TaskbarBarWidget:
         # bar is embedded (see _apply_theme), and embedded is where the
         # taskbar's thickness is the limit.
         _calibrate_rows(_taskbar_thickness())
+        # The paired weekly row's stacked text lines: measured, not fixed,
+        # for the same DPI reason as the text slots.
+        self._pair_font = tkfont.Font(root=self.window, family=FONT_FAMILY,
+                                      size=PAIR_FONT_SIZE, weight="bold")
+        self._pair_line_spacing = self._pair_font.metrics("ascent") - 1
+        # The fonts the time and pace slots are measured in each update, to
+        # size them to the text actually shown (fit_text_slot).
+        self._time_font = tkfont.Font(root=self.window, family=FONT_FAMILY, size=9)
+        self._pair_pace_font = tkfont.Font(root=self.window, family=FONT_FAMILY,
+                                           size=PAIR_FONT_SIZE)
 
         # A single flat Canvas -- see the comment on CANVAS_CONTENT_W above
         # for why: this is the shallowest possible widget tree, which is
@@ -1932,6 +2055,16 @@ class TaskbarBarWidget:
             bar_x0, bar_y0, bar_x0, bar_y1,
             fill=CLAUDE_CORAL, outline=""
         )
+        # The second, lower bar of a paired weekly row (see find_weekly_pair).
+        # Hidden on every other row.
+        pair_track_item = self.canvas.create_rectangle(
+            bar_x0, bar_y0, bar_x0 + BAR_WIDTH, bar_y1,
+            fill=self._track_color, outline=self._track_outline, state="hidden"
+        )
+        pair_fill_item = self.canvas.create_rectangle(
+            bar_x0, bar_y0, bar_x0, bar_y1,
+            fill=CLAUDE_CORAL, outline="", state="hidden"
+        )
         # --- time rail, drawn before the needle so the needle stays on top ---
         rail_track_item = self.canvas.create_rectangle(
             bar_x0, rail_y0, bar_x0 + BAR_WIDTH, rail_y1,
@@ -1946,6 +2079,12 @@ class TaskbarBarWidget:
             fill=EXHAUSTION_MARKER_COLOR, outline="", state="hidden"
         )
         rail_stop_item = self.canvas.create_line(
+            bar_x0, rail_y0 - RAIL_STOP_OVERHANG,
+            bar_x0, rail_y1 + RAIL_STOP_OVERHANG,
+            fill=EXHAUSTION_MARKER_COLOR, width=2, state="hidden"
+        )
+        # The paired limit's own run-out cap on the shared rail.
+        pair_rail_stop_item = self.canvas.create_line(
             bar_x0, rail_y0 - RAIL_STOP_OVERHANG,
             bar_x0, rail_y1 + RAIL_STOP_OVERHANG,
             fill=EXHAUSTION_MARKER_COLOR, width=2, state="hidden"
@@ -1967,9 +2106,17 @@ class TaskbarBarWidget:
             )
             for _ in range(MAX_TIME_DIVIDERS)
         ]
+        pair_divider_items = [
+            self.canvas.create_line(
+                bar_x0, bar_y0 + 1, bar_x0, bar_y1 - 1,
+                fill=self._panel_bg, width=1, state="hidden"
+            )
+            for _ in range(MAX_TIME_DIVIDERS)
+        ]
         # A red run-out cap must stay above a coincident faint guide, while
         # the now needle (created next) remains above both.
         self.canvas.tag_raise(rail_stop_item, rail_divider_items[-1])
+        self.canvas.tag_raise(pair_rail_stop_item, rail_stop_item)
 
         # The needle spans the usage bar AND the rail as one continuous line:
         # it is the only thing on the row that means the same in both places
@@ -2003,6 +2150,21 @@ class TaskbarBarWidget:
             font=(FONT_FAMILY, 9), fill=TEXT_SECONDARY
         )
 
+        # The paired limit's own tag, percentage and projection: second lines
+        # under the row's own, in PAIR_FONT_SIZE.
+        pair_tag_item = self.canvas.create_text(
+            x0, cy, text="", anchor="w",
+            font=(FONT_FAMILY, PAIR_FONT_SIZE, "bold"), fill=TEXT_SECONDARY, state="hidden"
+        )
+        pair_pct_item = self.canvas.create_text(
+            pct_x, cy, text="", anchor="w",
+            font=(FONT_FAMILY, PAIR_FONT_SIZE, "bold"), fill=TEXT_PRIMARY, state="hidden"
+        )
+        pair_pace_item = self.canvas.create_text(
+            pace_x, cy, text="", anchor="w",
+            font=(FONT_FAMILY, PAIR_FONT_SIZE), fill=TEXT_SECONDARY, state="hidden"
+        )
+
         return {
             "y0": y0, "bar_x0": bar_x0, "bar_y0": bar_y0, "bar_y1": bar_y1,
             "rail_y0": rail_y0, "rail_y1": rail_y1,
@@ -2013,8 +2175,24 @@ class TaskbarBarWidget:
             "rail_divider_items": rail_divider_items,
             "marker_item": marker_item,
             "pct_item": pct_item, "time_item": time_item, "pace_item": pace_item,
-            "key": None
+            "pair_track_item": pair_track_item, "pair_fill_item": pair_fill_item,
+            "pair_rail_stop_item": pair_rail_stop_item,
+            "pair_divider_items": pair_divider_items,
+            "pair_tag_item": pair_tag_item, "pair_pct_item": pair_pct_item,
+            "pair_pace_item": pair_pace_item,
+            "key": None, "pair_key": None,
         }
+
+    # Every single item a paired row adds, for hiding them in one go.
+    _PAIR_ITEM_KEYS = ("pair_track_item", "pair_fill_item", "pair_rail_stop_item",
+                       "pair_tag_item", "pair_pct_item", "pair_pace_item")
+
+    def _hide_pair_items(self, row: dict) -> None:
+        row["pair_key"] = None
+        for item_key in self._PAIR_ITEM_KEYS:
+            self.canvas.itemconfigure(row[item_key], state="hidden")
+        for divider_item in row["pair_divider_items"]:
+            self.canvas.itemconfigure(divider_item, state="hidden")
 
     def _is_icon_x(self, x: int) -> bool:
         return x <= (PAD + ICON_W + ICON_GAP)
@@ -2256,8 +2434,41 @@ class TaskbarBarWidget:
         col1_metrics = metrics[ROWS_PER_COL:MAX_METRICS]
         col0_is_compact = bool(col0_metrics) and all(m.key in compact_keys for m in col0_metrics)
         col1_is_compact = bool(col1_metrics) and all(m.key in compact_keys for m in col1_metrics)
-        col0_w = ROW_CONTENT_W_COMPACT if col0_is_compact else ROW_CONTENT_W_FULL
-        col1_w = ROW_CONTENT_W_COMPACT if col1_is_compact else ROW_CONTENT_W_FULL
+
+        # Which full rows carry a second, paired limit (Fable inside the
+        # all-models weekly row). Compact rows have no bar to split.
+        pair_enabled = bool(getattr(self.cfg_mgr.config, "show_fable_in_weekly_row", True))
+        shown_keys = {mm.key for mm in metrics[:MAX_METRICS]}
+        all_metrics = getattr(state, "all_metrics", None) or []
+        pairs = {
+            i: p for i, mm in enumerate(metrics[:MAX_METRICS])
+            if mm.key not in compact_keys
+            and (p := find_weekly_pair(mm, all_metrics, shown_keys, pair_enabled)) is not None
+        }
+
+        # Size each column's time and pace slots to the text actually in it.
+        def measure_pace(metric, font):
+            text = getattr(metric, "pace_label", "") or ""
+            return font.measure(text) if text else 0
+
+        col_time_w, col_pace_w = [], []
+        for col_rows in (range(0, ROWS_PER_COL), range(ROWS_PER_COL, MAX_METRICS)):
+            time_ws, pace_ws = [], []
+            for i in col_rows:
+                if i >= len(metrics):
+                    continue
+                mm = metrics[i]
+                time_ws.append(self._time_font.measure(mm.taskbar_reset_label or ""))
+                partner_i = pairs.get(i)
+                if partner_i is not None:
+                    pace_ws.append(measure_pace(mm, self._pair_pace_font))
+                    pace_ws.append(measure_pace(partner_i, self._pair_pace_font))
+                else:
+                    pace_ws.append(measure_pace(mm, self._time_font))
+            col_time_w.append(fit_text_slot(time_ws))
+            col_pace_w.append(fit_text_slot(pace_ws))
+        col0_w = row_content_width(col0_is_compact, col_time_w[0], col_pace_w[0])
+        col1_w = row_content_width(col1_is_compact, col_time_w[1], col_pace_w[1])
 
         needs_2col = visible_count > ROWS_PER_COL
         new_canvas_w = PAD * 2 + ICON_W + ICON_GAP + col0_w + ((COL_GAP + col1_w) if needs_2col else 0)
@@ -2275,6 +2486,7 @@ class TaskbarBarWidget:
             if i < len(metrics):
                 m = metrics[i]
                 row["key"] = m.key
+                partner = pairs.get(i)
 
                 col = i // ROWS_PER_COL
                 row_in_col = i % ROWS_PER_COL
@@ -2284,11 +2496,21 @@ class TaskbarBarWidget:
                 bar_y0 = y0 + 2
                 bar_y1 = bar_y0 + BAR_HEIGHT
                 cy = bar_y0 + BAR_HEIGHT // 2
+                if partner is not None:
+                    (top_y0, top_y1), (low_y0, low_y1) = split_pair_bar(bar_y0, bar_y1)
+                    text_top, text_low = pair_text_centres(y0, bar_y0, bar_y1, self._pair_line_spacing)
+                else:
+                    top_y0, top_y1 = bar_y0, bar_y1
+                    text_top = text_low = cy
+                main_font_tag = (FONT_FAMILY, PAIR_FONT_SIZE, "bold") if partner else (FONT_FAMILY, 8, "bold")
+                main_font_pct = (FONT_FAMILY, PAIR_FONT_SIZE, "bold") if partner else (FONT_FAMILY, 9, "bold")
+                main_font_pace = (FONT_FAMILY, PAIR_FONT_SIZE) if partner else (FONT_FAMILY, 9)
 
                 icon = getattr(m, "icon_symbol", "")
                 tag = getattr(m, "short_tag", "")
-                self.canvas.coords(row["tag_item"], x0, cy)
-                self.canvas.itemconfigure(row["tag_item"], text=f"{icon} {tag}" if icon else tag, state="normal")
+                self.canvas.coords(row["tag_item"], x0, text_top)
+                self.canvas.itemconfigure(row["tag_item"], text=f"{icon} {tag}" if icon else tag,
+                                          font=main_font_tag, state="normal")
 
                 is_compact_row = m.key in compact_keys
                 pacing_color = self._compute_pacing_color(m)
@@ -2320,12 +2542,17 @@ class TaskbarBarWidget:
                 # these are the same value; named this way so it stays
                 # correct if the track ever gets a tint back).
                 dim_target = self._panel_bg
-                if self._is_refreshing:
-                    display_color = blend_hex(pacing_color, dim_target, 0.55)
-                elif has_error:
-                    display_color = blend_hex(blend_hex(pacing_color, WARNING_AMBER, 0.6), dim_target, 0.25)
-                else:
-                    display_color = pacing_color
+
+                def fetch_state_tint(color):
+                    if self._is_refreshing:
+                        return blend_hex(color, dim_target, 0.55)
+                    if has_error:
+                        return blend_hex(blend_hex(color, WARNING_AMBER, 0.6), dim_target, 0.25)
+                    return color
+
+                display_color = fetch_state_tint(pacing_color)
+                if partner is None:
+                    self._hide_pair_items(row)
 
                 if is_compact_row:
                     # In compact row, hide progress bar and rail items
@@ -2341,7 +2568,7 @@ class TaskbarBarWidget:
 
                     pct_x = x0 + TAG_W + PCT_GAP
                     time_x = pct_x + PCT_W + TIME_GAP
-                    pace_x = time_x + TIME_W + PACE_GAP
+                    pace_x = time_x + col_time_w[col] + PACE_GAP
                 else:
                     bar_x0 = x0 + TAG_W + BAR_GAP
                     row["bar_x0"] = bar_x0
@@ -2354,10 +2581,24 @@ class TaskbarBarWidget:
                     elapsed = max(0.0, min(1.0, getattr(m, "elapsed_ratio", 0.0) or 0.0))
                     util = max(0.0, min(100.0, m.utilization))
                     fill_w = (util / 100.0) * BAR_WIDTH
-                    self.canvas.coords(row["track_item"], bar_x0, bar_y0, bar_x0 + BAR_WIDTH, bar_y1)
+                    # top_y0/top_y1 are the whole bar, or its upper half when
+                    # this row also carries a paired limit.
+                    self.canvas.coords(row["track_item"], bar_x0, top_y0, bar_x0 + BAR_WIDTH, top_y1)
                     self.canvas.itemconfigure(row["track_item"], state="normal")
-                    self.canvas.coords(row["fill_item"], bar_x0, bar_y0, bar_x0 + fill_w, bar_y1)
+                    self.canvas.coords(row["fill_item"], bar_x0, top_y0, bar_x0 + fill_w, top_y1)
                     self.canvas.itemconfigure(row["fill_item"], fill=self._not_keyed_out(display_color), state="normal")
+
+                    pair_fill_w = 0.0
+                    if partner is not None:
+                        row["pair_key"] = partner.key
+                        pair_util = max(0.0, min(100.0, partner.utilization))
+                        pair_fill_w = (pair_util / 100.0) * BAR_WIDTH
+                        pair_color = fetch_state_tint(self._compute_pacing_color(partner))
+                        self.canvas.coords(row["pair_track_item"], bar_x0, low_y0, bar_x0 + BAR_WIDTH, low_y1)
+                        self.canvas.itemconfigure(row["pair_track_item"], state="normal")
+                        self.canvas.coords(row["pair_fill_item"], bar_x0, low_y0, bar_x0 + pair_fill_w, low_y1)
+                        self.canvas.itemconfigure(row["pair_fill_item"],
+                                                  fill=self._not_keyed_out(pair_color), state="normal")
 
                     # --- the time rail ---------------------------------------
                     has_window = bool(getattr(m, "has_time_window", False))
@@ -2378,20 +2619,30 @@ class TaskbarBarWidget:
                         self.canvas.itemconfigure(row["rail_elapsed_item"], state="hidden")
 
                     # --- lockout tail ---
-                    exhaustion_ratio = getattr(m, "exhaustion_ratio", None)
-                    if has_window and exhaustion_ratio is not None and 0.0 < exhaustion_ratio < 1.0:
-                        ex_x = rail_x0 + exhaustion_ratio * BAR_WIDTH
-                        danger = self._legible_marking_color(EXHAUSTION_MARKER_COLOR)
-                        self.canvas.coords(row["rail_lockout_item"], ex_x, ry0, rail_x1, ry1)
+                    # A paired row shares one rail, so the tail starts at
+                    # whichever limit runs dry first and each limit that
+                    # runs dry gets its own stop cap.
+                    tail_start, main_cap, pair_cap = pair_lockout_span(
+                        getattr(m, "exhaustion_ratio", None),
+                        getattr(partner, "exhaustion_ratio", None) if partner is not None else None,
+                    )
+                    danger = self._legible_marking_color(EXHAUSTION_MARKER_COLOR)
+                    if has_window and tail_start is not None:
+                        self.canvas.coords(row["rail_lockout_item"],
+                                           rail_x0 + tail_start * BAR_WIDTH, ry0, rail_x1, ry1)
                         self.canvas.itemconfigure(row["rail_lockout_item"], state="normal", fill=danger)
-                        self.canvas.coords(
-                            row["rail_stop_item"],
-                            ex_x, ry0 - RAIL_STOP_OVERHANG, ex_x, ry1 + RAIL_STOP_OVERHANG
-                        )
-                        self.canvas.itemconfigure(row["rail_stop_item"], state="normal", fill=danger)
                     else:
                         self.canvas.itemconfigure(row["rail_lockout_item"], state="hidden")
-                        self.canvas.itemconfigure(row["rail_stop_item"], state="hidden")
+                    for stop_key, cap in (("rail_stop_item", main_cap), ("pair_rail_stop_item", pair_cap)):
+                        if has_window and cap is not None:
+                            ex_x = rail_x0 + cap * BAR_WIDTH
+                            self.canvas.coords(
+                                row[stop_key],
+                                ex_x, ry0 - RAIL_STOP_OVERHANG, ex_x, ry1 + RAIL_STOP_OVERHANG
+                            )
+                            self.canvas.itemconfigure(row[stop_key], state="normal", fill=danger)
+                        else:
+                            self.canvas.itemconfigure(row[stop_key], state="hidden")
 
                     # Repeat the time sections on the usage bar as faint
                     # guides. The hollow track remains the theme's colorkey:
@@ -2401,24 +2652,33 @@ class TaskbarBarWidget:
                         getattr(m, "time_division_count", 0)
                         if has_window and self.cfg_mgr.config.show_time_divisions else 0
                     )
-                    for divider_index, (bar_tick, rail_tick) in enumerate(
-                        zip(row["bar_divider_items"], row["rail_divider_items"]),
+                    empty_tick = blend_hex(self._panel_bg, self._track_outline, 0.65)
+                    for divider_index, (bar_tick, rail_tick, pair_tick) in enumerate(
+                        zip(row["bar_divider_items"], row["rail_divider_items"],
+                            row["pair_divider_items"]),
                         start=1
                     ):
                         if divider_index >= division_count:
                             self.canvas.itemconfigure(bar_tick, state="hidden")
                             self.canvas.itemconfigure(rail_tick, state="hidden")
+                            self.canvas.itemconfigure(pair_tick, state="hidden")
                             continue
                         tick_offset = divider_index * BAR_WIDTH / division_count
                         tick_x = round(bar_x0 + tick_offset)
-                        top_color = (
-                            self._panel_bg if tick_offset < fill_w
-                            else blend_hex(self._panel_bg, self._track_outline, 0.65)
-                        )
-                        self.canvas.coords(bar_tick, tick_x, bar_y0 + 1, tick_x, bar_y1 - 1)
+                        top_color = self._panel_bg if tick_offset < fill_w else empty_tick
+                        # A 6px half-bar has no room for the 1px inset the
+                        # full bar's guides keep at each end.
+                        inset = 1 if partner is None else 0
+                        self.canvas.coords(bar_tick, tick_x, top_y0 + inset, tick_x, top_y1 - inset)
                         self.canvas.itemconfigure(bar_tick, fill=top_color, state="normal")
                         self.canvas.coords(rail_tick, tick_x, ry0 - 1, tick_x, ry1 + 1)
                         self.canvas.itemconfigure(rail_tick, fill=self._panel_bg, state="normal")
+                        if partner is not None:
+                            low_color = self._panel_bg if tick_offset < pair_fill_w else empty_tick
+                            self.canvas.coords(pair_tick, tick_x, low_y0, tick_x, low_y1)
+                            self.canvas.itemconfigure(pair_tick, fill=low_color, state="normal")
+                        else:
+                            self.canvas.itemconfigure(pair_tick, state="hidden")
 
                     # --- marker ---
                     if 0.0 < elapsed < 1.0:
@@ -2434,30 +2694,48 @@ class TaskbarBarWidget:
 
                     pct_x = bar_x0 + BAR_WIDTH + PCT_GAP
                     time_x = pct_x + PCT_W + TIME_GAP
-                    pace_x = time_x + TIME_W + PACE_GAP
+                    pace_x = time_x + col_time_w[col] + PACE_GAP
 
-                disp_pct = m.remaining_pct if is_remaining else m.utilization
-                self.canvas.coords(row["pct_item"], pct_x, cy)
-                self.canvas.itemconfigure(
-                    row["pct_item"], text=f"{disp_pct:.0f}%",
-                    fill=self._legible_marking_color(pacing_color), state="normal"
-                )
-                self.canvas.coords(row["time_item"], time_x, cy)
-                self.canvas.itemconfigure(row["time_item"], text=m.compact_reset_label, fill=self._text_secondary, state="normal")
-
-                pace_text = getattr(m, "pace_label", "") or ""
-                self.canvas.coords(row["pace_item"], pace_x, cy)
-                if pace_text:
-                    pace_color = (
-                        self._legible_marking_color(EXHAUSTION_MARKER_COLOR)
-                        if getattr(m, "is_pace_critical", False)
-                        else self._text_secondary
-                    )
+                def draw_numbers(metric, pct_item, pace_item, y, pct_font, pace_font):
+                    shown = metric.remaining_pct if is_remaining else metric.utilization
+                    self.canvas.coords(pct_item, pct_x, y)
                     self.canvas.itemconfigure(
-                        row["pace_item"], text=pace_text, fill=pace_color, state="normal"
+                        pct_item, text=f"{shown:.0f}%", font=pct_font,
+                        fill=self._legible_marking_color(self._compute_pacing_color(metric)),
+                        state="normal"
                     )
-                else:
-                    self.canvas.itemconfigure(row["pace_item"], state="hidden")
+                    pace_text = getattr(metric, "pace_label", "") or ""
+                    self.canvas.coords(pace_item, pace_x, y)
+                    if pace_text:
+                        pace_color = (
+                            self._legible_marking_color(EXHAUSTION_MARKER_COLOR)
+                            if getattr(metric, "is_pace_critical", False)
+                            else self._text_secondary
+                        )
+                        self.canvas.itemconfigure(
+                            pace_item, text=pace_text, font=pace_font,
+                            fill=pace_color, state="normal"
+                        )
+                    else:
+                        self.canvas.itemconfigure(pace_item, state="hidden")
+
+                draw_numbers(m, row["pct_item"], row["pace_item"], text_top,
+                             main_font_pct, main_font_pace)
+                # The reset time stays one full-size line: both limits share it.
+                self.canvas.coords(row["time_item"], time_x, cy)
+                self.canvas.itemconfigure(row["time_item"], text=m.taskbar_reset_label, fill=self._text_secondary, state="normal")
+
+                if partner is not None and not is_compact_row:
+                    # Each bar gets its own percentage and its own projection
+                    # line, so when both limits are on pace to run out, both
+                    # run-out times show -- and when only one is, you can
+                    # see which.
+                    pair_tag_x = x0 + (self._pair_font.measure(f"{icon} ") if icon else 0)
+                    self.canvas.coords(row["pair_tag_item"], pair_tag_x, text_low)
+                    self.canvas.itemconfigure(row["pair_tag_item"], text=partner.short_tag,
+                                              state="normal")
+                    draw_numbers(partner, row["pair_pct_item"], row["pair_pace_item"], text_low,
+                                 (FONT_FAMILY, PAIR_FONT_SIZE, "bold"), (FONT_FAMILY, PAIR_FONT_SIZE))
             else:
                 row["key"] = None
                 for item_key in ("tag_item", "track_item", "fill_item",
@@ -2467,6 +2745,7 @@ class TaskbarBarWidget:
                     self.canvas.itemconfigure(row[item_key], state="hidden")
                 for divider_item in (*row["bar_divider_items"], *row["rail_divider_items"]):
                     self.canvas.itemconfigure(divider_item, state="hidden")
+                self._hide_pair_items(row)
 
         if self._embedded:
             self._reposition_embedded()

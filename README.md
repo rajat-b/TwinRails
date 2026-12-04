@@ -56,7 +56,7 @@ starts the widget in the background.
 ## What makes it different
 
 - **It forecasts, not just reports.** Every row shows when the limit resets
-  and when your current pace would use it up: `→Mo 2:31p (2d 15h)` in red when
+  and when your current pace would use it up: `→2:31p (2d 15h)` in red when
   that comes first, or where you would finish, like `→50%`, when you are on
   track.
 - **Two rails, one glance.** The bar is your quota; the thin rail under it is
@@ -67,6 +67,11 @@ starts the widget in the background.
   weekly bar into seven, with matching marks on the time rail. An even pace
   uses one section per hour or per day, so being three sections into your
   quota on day two stands out without any maths.
+- **Fable inside the weekly row.** Claude's Fable weekly limit resets at the
+  same moment as the all-models weekly limit, so it shares that row: the bar
+  splits into two thin bars, all models on top and Fable below, each with its
+  own percentage and forecast. The bar gets no wider or taller. Settings can
+  turn it off.
 - **It lives in the taskbar itself.** Embedded beside the clock, transparent,
   and following Windows' light or dark taskbar. There is no window to open,
   and the needle in its logo empties as the next refresh gets closer.
@@ -120,6 +125,11 @@ pull requests even more so.
 ## Screenshots
 
 These show live usage. The Settings image shows one person's choices.
+
+They were captured before 2026-12-03. Since then the reset time shows without
+its countdown (`Fr 1:29a`), the run-out time without its weekday
+(`→1:16p (3d 17h)`), the bar is narrower, and Fable's weekly limit shows as a
+second thin bar inside the Claude weekly row.
 
 ### Reading a row
 
@@ -177,9 +187,9 @@ are looking at fresh numbers. Click the logo to refresh straight away.
   - **Transparent background by default** — the bar paints nothing behind itself, so the real taskbar shows through and it matches exactly, including a translucent Windows 11 taskbar whose color shifts across its width with your wallpaper. The unfilled part of each progress bar is hollow too, outlined rather than filled. Untick it in Settings for a solid panel instead.
   - The text follows Windows' own light or dark taskbar setting, including when you switch it while the widget is running. Prefer a solid panel? Untick transparency in Settings → Taskbar Bar Appearance and pick its color for a dark and for a light taskbar. See [docs/bar-colors.md](docs/bar-colors.md).
   - Displays up to 4 metrics of your choice (more than 2 adds a second column), each marked with its provider:
-    - `[ ✱ 5H: 45% · 4:12p (1h 28m) · →40% ]`
-    - `[ ✦ 5H: 14% · 6:34p (3h 50m) · →5:02p (1h 18m) ]`
-    - `[ ֍ 5H: 60% · 4:07a (4h 49m) · →11:23p (5m) ]`
+    - `[ ✱ 5H: 45% · 4:12p · →40% ]`
+    - `[ ✦ 5H: 14% · 6:34p · →5:02p (1h 18m) ]`
+    - `[ ֍ 5H: 60% · 4:07a · →11:23p (5m) ]`
   - Each row draws two tracks: the bar itself is **quota** (how much you have
     spent, with the right-hand edge as the only limit), and a slim **time rail**
     beneath it is the **reset window** — how much of it has passed, and, in red,
@@ -187,10 +197,11 @@ are looking at fresh numbers. Click the logo to refresh straight away.
     a stop cap marking the moment you run dry. A single high-contrast needle runs
     through both to mark *now*; if the fill is ahead of the needle you are
     burning faster than the clock. See [docs/reading-the-bar.md](docs/reading-the-bar.md).
-  - Two time fields per row, each an exact clock time with its countdown bracketed
-    after it: when the window resets, and where your current pace lands you —
+  - Two time fields per row: when the window resets (`4:12p`, or `Su 4:29p`
+    for a weekly limit), and where your current pace lands you —
     `→8:15p (1h 19m)` in red when you are on track to run out before the reset,
-    `→40%` otherwise.
+    `→40%` otherwise. Each field is only as wide as its text, so the bar takes
+    as little taskbar as it can.
   - Pacing color transition: Signature brand colors (`#D97756` Claude Coral, `#1A73E8` Gemini Blue, `#10A37F` ChatGPT Green) → Warning Amber (`#F59E0B`) → Danger Red (`#EF4444`).
 - **Left Twin Rails Button**:
   - Single-click immediate refresh across all enabled providers, styled with the widget's signature colored Twin Rails mark (Claude Coral quota bar, time rail with danger lockout tail, and synchronized white needle).
@@ -236,8 +247,9 @@ flyout also shows how much of your week went to Claude Code versus chats.
 
 ### When does my Claude 5-hour limit reset?
 
-Each row shows the exact reset time and a countdown, such as
-`11:49p (4h 18m)`. The weekly limit adds the day: `Fr 1:29a (6d 5h)`.
+Each row shows the exact reset time, such as `11:49p`. The weekly limit adds
+the day: `Fr 1:29a`. The thin rail under the bar shows how much of the window
+has passed, and the tray icon's tooltip gives the countdown.
 
 ### Will I run out before it resets?
 

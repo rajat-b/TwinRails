@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Claude's Fable weekly limit now shows inside the Claude weekly row as a
+  second, thinner bar, with its own percentage and forecast. The row stays
+  the same size. When both limits are on pace to run out, both run-out times
+  show. Settings → Taskbar Bar Appearance → **Show Fable inside the Claude
+  weekly row** turns it off.
+- The bar is about a quarter narrower: four metrics went from 1,216px to
+  924px at 125% scaling. The reset time shows one value (`Su 4:29p`, no
+  countdown), the run-out forecast drops its weekday (`→9:51p (2d 8h)`), and
+  each column's text fields are only as wide as the text in them. The bar's
+  width can now change slightly as its text changes.
+
 ## 1.1.0 (2026-09-26)
 
 - Each release now includes `TwinRails.exe`, a single file that runs without

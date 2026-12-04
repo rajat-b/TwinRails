@@ -9,8 +9,8 @@ change the code.
 
 - **[Reading the bar](reading-the-bar.md)** — what the two tracks in each
   row actually measure, why the projected run-out point is drawn on its own
-  time rail instead of across the usage bar, and how the row's three time
-  fields are sized. Read this before changing anything about what a row
+  time rail instead of across the usage bar, how Fable shares the Claude
+  weekly row, and how the row's three time fields are sized. Read this before changing anything about what a row
   draws or says.
 - **[The refresh countdown](refresh-countdown.md)** — the hollow gauge in
   the mark's needle that empties as the auto-refresh interval runs down, why it

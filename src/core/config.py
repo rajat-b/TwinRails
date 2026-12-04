@@ -54,6 +54,10 @@ class WidgetConfig:
     pacing_fixed_delta: float = 10.0
     percentage_display_mode: str = "used"  # "used" or "remaining"
     show_time_divisions: bool = True  # 5-hour and 7-day guides, in both bar views
+    # Draw Claude's Fable weekly limit as a second, thinner bar inside the
+    # all-models weekly row, so it costs no taskbar width or height. Off gives
+    # back the plain one-bar row. See docs/reading-the-bar.md.
+    show_fable_in_weekly_row: bool = True
     # Manual light/dark background for the taskbar bar -- replaced an
     # earlier attempt at auto-detecting the real taskbar color (sampling a
     # pixel via GetPixel). That turned out to be unreliable on top of
