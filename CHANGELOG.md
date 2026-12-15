@@ -1,7 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (2026-12-15)
 
+- **ChatGPT limits.** TwinRails now tracks ChatGPT's 5-hour session limit,
+  weekly limit and per-feature limits (ChatGPT Plus/Pro and Codex). It finds
+  the sign-in Codex keeps in `~/.codex/auth.json`, or you can paste an access
+  token in Settings, which is stored encrypted with Windows DPAPI.
+- **Gemini 4 Argon.** The Antigravity provider tracks the Gemini 4 Argon
+  quota.
+- Antigravity credentials are also found in the local daemon's JSON files,
+  so it connects in more setups.
 - Claude's Fable weekly limit now shows inside the Claude weekly row as a
   second, thinner bar, with its own percentage and forecast. The row stays
   the same size. When both limits are on pace to run out, both run-out times
@@ -12,6 +20,12 @@
   countdown), the run-out forecast drops its weekday (`→9:51p (2d 8h)`), and
   each column's text fields are only as wide as the text in them. The bar's
   width can now change slightly as its text changes.
+- Updating the Claude `sessionKey` cookie is easier: Settings and the
+  README say where to find it, and pasting accepts a bare value,
+  `sessionKey=...`, `sessionKey: ...` or a row copied from DevTools.
+- Changing the Claude key no longer keeps the organization ID found with a
+  different key. A connection test changes nothing until Save, and a 403 or
+  404 from Claude looks the organization up again.
 
 ## 1.1.0 (2026-09-26)
 

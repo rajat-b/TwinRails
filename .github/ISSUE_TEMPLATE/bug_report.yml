@@ -21,7 +21,7 @@ body:
     attributes:
       label: TwinRails version
       description: The release you downloaded, or the output of `python main.py --version` when running from source.
-      placeholder: "1.1.0"
+      placeholder: "1.2.0"
     validations:
       required: true
   - type: dropdown

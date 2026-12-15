@@ -87,7 +87,7 @@ class ChatGPTProvider(BaseProvider):
         headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/json",
-            "User-Agent": "TwinRails/1.1.0",
+            "User-Agent": "TwinRails/1.2.0",
         }
         if account_id:
             headers["ChatGPT-Account-Id"] = account_id

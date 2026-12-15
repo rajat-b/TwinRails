@@ -25,7 +25,7 @@ from src.ui import (
 )
 
 # The release workflow refuses to publish a tag that doesn't match this.
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 # Enable Per-Monitor V2 DPI awareness for razor-sharp rendering
 enable_per_monitor_dpi_v2()

@@ -12,7 +12,7 @@ so you can download it from the run's summary page and try it before tagging.
 2. Commit that to `master`, wait for CI to pass, and try the exe from that
    run's artifact on a real taskbar, e.g. with `--demo` to fill the bars with
    sample data.
-3. Tag and push: `git tag v1.1.0 && git push origin v1.1.0`.
+3. Tag and push: `git tag v1.2.0 && git push origin v1.2.0`.
 
 The tag run repeats the tests and build, checks the tag matches
 `__version__` (it stops if they differ), then creates the GitHub release and
